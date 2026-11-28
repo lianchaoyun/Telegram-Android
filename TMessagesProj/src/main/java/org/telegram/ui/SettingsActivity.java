@@ -728,6 +728,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         items.add(SettingCell.Factory.of(10, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_language, getString(R.string.SettingsLanguage), LocaleController.getCurrentLanguageName()));
         items.add(SettingCell.Factory.of(27, IconBackgroundColors.BLUE_DEEP.top, IconBackgroundColors.BLUE_DEEP.bottom, R.drawable.settings_data, "服务器", ConnectionsManager.getCustomServerSummary(currentAccount)));
         items.add(SettingCell.Factory.of(28, 0xFFE5484D, 0xFFFF7A45, R.drawable.settings_features, "实验室", "自定义界面 · 检查更新"));
+        items.add(SettingCell.Factory.of(29, 0xFF3B82F6, 0xFF6FB1FF, R.drawable.settings_features, "应用图标与名称", "切换桌面名称与图标"));
 
         items.add(UItem.asShadow(null));
         if (!walletAbove && getMessagesController().config.walletAvailable.get()) {
@@ -932,6 +933,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             }
             case 28: {
                 presentFragment(new TomatoCustomActivity());
+                break;
+            }
+            case 29: {
+                presentFragment(new IconNameActivity());
                 break;
             }
         }

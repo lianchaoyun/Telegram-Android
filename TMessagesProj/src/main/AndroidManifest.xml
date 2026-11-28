@@ -207,6 +207,374 @@
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity-alias>
 
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickYunA"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="Yun"
+            android:icon="@mipmap/icon_a_launcher"
+            android:roundIcon="@mipmap/icon_a_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickYunB"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="Yun"
+            android:icon="@mipmap/icon_b_launcher"
+            android:roundIcon="@mipmap/icon_b_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickYunC"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="Yun"
+            android:icon="@mipmap/icon_c_launcher"
+            android:roundIcon="@mipmap/icon_c_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickYunaiA"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="Yunai"
+            android:icon="@mipmap/icon_a_launcher"
+            android:roundIcon="@mipmap/icon_a_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickYunaiB"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="Yunai"
+            android:icon="@mipmap/icon_b_launcher"
+            android:roundIcon="@mipmap/icon_b_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickYunaiC"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="Yunai"
+            android:icon="@mipmap/icon_c_launcher"
+            android:roundIcon="@mipmap/icon_c_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickYunaiD"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="Yunai"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickXiaowuA"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="xiaowu"
+            android:icon="@mipmap/icon_a_launcher"
+            android:roundIcon="@mipmap/icon_a_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickXiaowuB"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="xiaowu"
+            android:icon="@mipmap/icon_b_launcher"
+            android:roundIcon="@mipmap/icon_b_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickXiaowuC"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="xiaowu"
+            android:icon="@mipmap/icon_c_launcher"
+            android:roundIcon="@mipmap/icon_c_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickXiaowuD"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="xiaowu"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickXiaowuCnA"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="小舞"
+            android:icon="@mipmap/icon_a_launcher"
+            android:roundIcon="@mipmap/icon_a_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickXiaowuCnB"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="小舞"
+            android:icon="@mipmap/icon_b_launcher"
+            android:roundIcon="@mipmap/icon_b_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickXiaowuCnC"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="小舞"
+            android:icon="@mipmap/icon_c_launcher"
+            android:roundIcon="@mipmap/icon_c_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickXiaowuCnD"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="小舞"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickXiaoyixianA"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="小医仙"
+            android:icon="@mipmap/icon_a_launcher"
+            android:roundIcon="@mipmap/icon_a_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickXiaoyixianB"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="小医仙"
+            android:icon="@mipmap/icon_b_launcher"
+            android:roundIcon="@mipmap/icon_b_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickXiaoyixianC"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="小医仙"
+            android:icon="@mipmap/icon_c_launcher"
+            android:roundIcon="@mipmap/icon_c_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickXiaoyixianD"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="小医仙"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickTelegramA"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="Telegram"
+            android:icon="@mipmap/icon_a_launcher"
+            android:roundIcon="@mipmap/icon_a_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickTelegramB"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="Telegram"
+            android:icon="@mipmap/icon_b_launcher"
+            android:roundIcon="@mipmap/icon_b_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickTelegramC"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="Telegram"
+            android:icon="@mipmap/icon_c_launcher"
+            android:roundIcon="@mipmap/icon_c_launcher"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:enabled="false"
+            android:name="org.telegram.messenger.PickTelegramD"
+            android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:label="Telegram"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.MULTIWINDOW_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
         <activity
             android:name="org.telegram.ui.LaunchActivity"
             android:theme="@style/Theme.TMessages.Start"

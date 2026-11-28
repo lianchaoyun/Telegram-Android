@@ -24711,6 +24711,13 @@ public class MessagesController extends BaseController implements NotificationCe
                 contentSettings = (TL_account.contentSettings) res;
                 contentSettingsLoadedTime = System.currentTimeMillis();
             }
+            // 定制：官方服务器可能返回 sensitive_can_change=false，这里强制允许修改，
+            // 保证「显示18+内容」开关始终出现在聊天设置里。
+            if (contentSettings == null) {
+                contentSettings = new TL_account.contentSettings();
+                contentSettingsLoadedTime = System.currentTimeMillis();
+            }
+            contentSettings.sensitive_can_change = true;
             contentSettingsLoading = false;
             if (contentSettings != null && ignoreRestrictionReasons != null) {
                 if (contentSettings.sensitive_enabled) ignoreRestrictionReasons.add("sensitive");
@@ -24737,9 +24744,7 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public void setContentSettings(boolean showSensitiveContent) {
         if (contentSettings != null) {
-            if (!contentSettings.sensitive_can_change) {
-                return;
-            }
+            // 定制：忽略服务端的 sensitive_can_change，仍然本地更新并下发
             contentSettings.sensitive_enabled = showSensitiveContent;
         }
 

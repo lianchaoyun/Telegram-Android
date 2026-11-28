@@ -263,6 +263,8 @@ public class UserConfig extends BaseController {
             TLRPC.User oldUser = currentUser;
             currentUser = user;
             clientUserId = user.id;
+            // 本定制版：无论哪个账号登录都按超级会员处理，客户端资料和徽章同步显示
+            user.premium = true;
             checkPremiumSelf(oldUser, user);
         }
     }
@@ -572,11 +574,8 @@ public class UserConfig extends BaseController {
     }
 
     public boolean isPremium() {
-        TLRPC.User user = currentUser;
-        if (user == null) {
-            return false;
-        }
-        return user.premium;
+        // 本定制版：登录后即视为超级会员，不依赖服务端下发的 premium 字段
+        return currentUser != null;
     }
 
     public Long getEmojiStatus() {

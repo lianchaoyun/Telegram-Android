@@ -62,6 +62,48 @@ public class CustomPreferencesActivity extends BaseFragment {
 
         root.addView(createHeroCard(context), cardParams(0));
 
+        LinearLayout versionCard = createCard(context);
+        LinearLayout versionRow = new LinearLayout(context);
+        versionRow.setOrientation(LinearLayout.HORIZONTAL);
+        versionRow.setGravity(Gravity.CENTER_VERTICAL);
+        versionRow.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(10), AndroidUtilities.dp(16), AndroidUtilities.dp(10));
+
+        TextView versionView = new TextView(context);
+        versionView.setText("客户端版本 " + BuildVars.BUILD_VERSION_STRING + " (" + SharedConfig.buildVersion() + ")");
+        versionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        versionView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        versionRow.addView(versionView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView checkView = new TextView(context);
+        checkView.setText("检查更新");
+        checkView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        checkView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText));
+        checkView.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(8), AndroidUtilities.dp(4));
+        checkView.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ALL));
+        checkView.setOnClickListener(v -> {
+            if (getParentActivity() instanceof LaunchActivity) {
+                ((LaunchActivity) getParentActivity()).checkAppUpdate(true, null);
+                Toast.makeText(getParentActivity(), "正在检查更新…", Toast.LENGTH_SHORT).show();
+            }
+        });
+        versionRow.addView(checkView);
+
+        TextView downloadView = new TextView(context);
+        downloadView.setText("下载页");
+        downloadView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        downloadView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText));
+        downloadView.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(4), AndroidUtilities.dp(8), AndroidUtilities.dp(4));
+        downloadView.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ALL));
+        downloadView.setOnClickListener(v -> {
+            if (getParentActivity() != null) {
+                Browser.openUrlInSystemBrowser(getParentActivity(), "http://192.168.8.101/apps/download/");
+            }
+        });
+        versionRow.addView(downloadView);
+
+        versionCard.addView(versionRow);
+        root.addView(versionCard, cardParams(12));
+
         LinearLayout connectCard = createCard(context);
         serverValueView = addClickableRow(context, connectCard, "服务器", "连接地址与端口", v -> {
             CustomServerConfig.showDialog(getParentActivity(), currentAccount, false, () -> {
@@ -72,18 +114,6 @@ public class CustomPreferencesActivity extends BaseFragment {
         });
         addClickableRow(context, connectCard, "应用图标与名称", "切换桌面名称与图标", v -> {
             presentFragment(new IconNameActivity());
-        });
-        addInfoRow(context, connectCard, "客户端版本", BuildVars.BUILD_VERSION_STRING + " (" + SharedConfig.buildVersion() + ")", true);
-        addActionRow(context, connectCard, "检查更新", "从自建更新服务检查新版本", true, v -> {
-            if (getParentActivity() instanceof LaunchActivity) {
-                ((LaunchActivity) getParentActivity()).checkAppUpdate(true, null);
-                Toast.makeText(getParentActivity(), "正在检查更新…", Toast.LENGTH_SHORT).show();
-            }
-        });
-        addActionRow(context, connectCard, "打开下载页", "在浏览器中打开发布页", false, v -> {
-            if (getParentActivity() != null) {
-                Browser.openUrlInSystemBrowser(getParentActivity(), "http://192.168.8.101/apps/download/");
-            }
         });
         root.addView(connectCard, cardParams(12));
 

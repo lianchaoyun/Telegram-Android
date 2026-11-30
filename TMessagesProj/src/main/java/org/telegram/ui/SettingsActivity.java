@@ -645,6 +645,12 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
 
         items.add(UItem.asCustomShadow(topView, 200 - 12));
 
+        items.add(SettingCell.Factory.of(27, 0xFF3B82F6, 0xFF6FB1FF, R.drawable.settings_features, "自定义", "服务器 · 图标名称 · 实验室 · 底部 tab"));
+        items.add(SettingCell.Factory.of(28, 0, 0, 0, "客户端版本", null, BuildVars.BUILD_VERSION_STRING + " (" + SharedConfig.buildVersion() + ")"));
+        items.add(SettingCell.Factory.of(29, 0, 0, 0, "检查更新", "从自建更新服务检查新版本", null));
+        items.add(SettingCell.Factory.of(30, 0, 0, 0, "打开下载页", "在浏览器中打开发布页", null));
+        items.add(UItem.asShadow(null));
+
         accountNumbers.clear();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             if (UserConfig.getInstance(a).isClientActivated() && currentAccount != a) {
@@ -726,9 +732,8 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         items.add(SettingCell.Factory.of(8, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.settings_devices, getString(R.string.SettingsDevices), getString(R.string.SettingsDevicesInfo)));
         items.add(SettingCell.Factory.of(9, IconBackgroundColors.ORANGE_DEEP.top, IconBackgroundColors.ORANGE_DEEP.bottom, R.drawable.settings_power, getString(R.string.SettingsPowerSaving), getString(R.string.SettingsPowerSavingInfo)));
         items.add(SettingCell.Factory.of(10, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_language, getString(R.string.SettingsLanguage), LocaleController.getCurrentLanguageName()));
-        items.add(SettingCell.Factory.of(27, IconBackgroundColors.BLUE_DEEP.top, IconBackgroundColors.BLUE_DEEP.bottom, R.drawable.settings_data, "服务器", ConnectionsManager.getCustomServerSummary(currentAccount)));
-        items.add(SettingCell.Factory.of(28, 0xFFE5484D, 0xFFFF7A45, R.drawable.settings_features, "实验室", "自定义界面 · 检查更新"));
-        items.add(SettingCell.Factory.of(29, 0xFF3B82F6, 0xFF6FB1FF, R.drawable.settings_features, "应用图标与名称", "切换桌面名称与图标"));
+
+
 
         items.add(UItem.asShadow(null));
         if (!walletAbove && getMessagesController().config.walletAvailable.get()) {
@@ -924,19 +929,20 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
                 break;
             }
             case 27: {
-                CustomServerConfig.showDialog(getParentActivity(), currentAccount, false, () -> {
-                    if (listView != null) {
-                        listView.adapter.update(true);
-                    }
-                });
-                break;
-            }
-            case 28: {
-                presentFragment(new TomatoCustomActivity());
+                presentFragment(new CustomPreferencesActivity());
                 break;
             }
             case 29: {
-                presentFragment(new IconNameActivity());
+                if (getParentActivity() instanceof LaunchActivity) {
+                    ((LaunchActivity) getParentActivity()).checkAppUpdate(true, null);
+                    Toast.makeText(getParentActivity(), "正在检查更新…", Toast.LENGTH_SHORT).show();
+                }
+                break;
+            }
+            case 30: {
+                if (getParentActivity() != null) {
+                    Browser.openUrlInSystemBrowser(getParentActivity(), "http://192.168.8.101/apps/download/");
+                }
                 break;
             }
         }

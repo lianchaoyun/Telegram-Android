@@ -606,6 +606,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private final static int enable_no_forwards = 46;
     private final static int disable_no_forwards = 47;
     private final static int send_money = 48;
+    private final static int settings_item = 49;
 
     private Rect rect = new Rect();
 
@@ -2841,6 +2842,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     AndroidUtilities.addToClipboard(getMessagesController().linkPrefix + "/" + UserObject.getPublicUsername(user));
                 } else if (id == set_username) {
                     presentFragment(new ChangeUsernameActivity());
+                } else if (id == settings_item) {
+                    presentFragment(new SettingsActivity());
                 } else if (id == logout) {
                     presentFragment(new LogoutActivity());
                 } else if (id == set_as_main) {
@@ -12170,6 +12173,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (myProfile) {
                     setUsernameItem = otherItem.addSubItem(set_username, R.drawable.menu_username_change, getString(R.string.ProfileUsernameEdit));
                     linkItem = otherItem.addSubItem(copy_link_profile, R.drawable.msg_link2, getString(R.string.ProfileCopyLink));
+                    otherItem.addSubItem(settings_item, R.drawable.msg_settings, LocaleController.getString(R.string.Settings));
                     updateItemsUsername();
                 }
                 selfUser = true;

@@ -117,6 +117,8 @@
             android:enabled="true"
             android:name="org.telegram.messenger.DefaultIcon"
             android:targetActivity="org.telegram.ui.LaunchActivity"
+            android:icon="@mipmap/icon_a_launcher"
+            android:roundIcon="@mipmap/icon_a_launcher"
             android:exported="true">
 
             <intent-filter>
@@ -308,8 +310,8 @@
             android:name="org.telegram.messenger.PickYunaiD"
             android:targetActivity="org.telegram.ui.LaunchActivity"
             android:label="Yunai"
-            android:icon="@mipmap/ic_launcher"
-            android:roundIcon="@mipmap/ic_launcher_round"
+            android:icon="@mipmap/icon_a_launcher"
+            android:roundIcon="@mipmap/icon_a_launcher"
             android:exported="true">
 
             <intent-filter>
@@ -372,8 +374,8 @@
             android:name="org.telegram.messenger.PickXiaowuD"
             android:targetActivity="org.telegram.ui.LaunchActivity"
             android:label="xiaowu"
-            android:icon="@mipmap/ic_launcher"
-            android:roundIcon="@mipmap/ic_launcher_round"
+            android:icon="@mipmap/icon_a_launcher"
+            android:roundIcon="@mipmap/icon_a_launcher"
             android:exported="true">
 
             <intent-filter>
@@ -436,8 +438,8 @@
             android:name="org.telegram.messenger.PickXiaowuCnD"
             android:targetActivity="org.telegram.ui.LaunchActivity"
             android:label="小舞"
-            android:icon="@mipmap/ic_launcher"
-            android:roundIcon="@mipmap/ic_launcher_round"
+            android:icon="@mipmap/icon_a_launcher"
+            android:roundIcon="@mipmap/icon_a_launcher"
             android:exported="true">
 
             <intent-filter>
@@ -500,8 +502,8 @@
             android:name="org.telegram.messenger.PickXiaoyixianD"
             android:targetActivity="org.telegram.ui.LaunchActivity"
             android:label="小医仙"
-            android:icon="@mipmap/ic_launcher"
-            android:roundIcon="@mipmap/ic_launcher_round"
+            android:icon="@mipmap/icon_a_launcher"
+            android:roundIcon="@mipmap/icon_a_launcher"
             android:exported="true">
 
             <intent-filter>
@@ -564,8 +566,8 @@
             android:name="org.telegram.messenger.PickTelegramD"
             android:targetActivity="org.telegram.ui.LaunchActivity"
             android:label="Telegram"
-            android:icon="@mipmap/ic_launcher"
-            android:roundIcon="@mipmap/ic_launcher_round"
+            android:icon="@mipmap/icon_a_launcher"
+            android:roundIcon="@mipmap/icon_a_launcher"
             android:exported="true">
 
             <intent-filter>

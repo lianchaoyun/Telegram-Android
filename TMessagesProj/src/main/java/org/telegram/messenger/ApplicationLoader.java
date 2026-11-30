@@ -287,6 +287,7 @@ public class ApplicationLoader extends Application {
         } catch (Throwable ignore) {
 
         }
+        YunCrashReporter.install();
 
         super.onCreate();
 

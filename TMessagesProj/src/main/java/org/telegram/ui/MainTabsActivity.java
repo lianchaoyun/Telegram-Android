@@ -53,8 +53,11 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
+import org.telegram.messenger.YunCrashReporter;
+import org.telegram.messenger.YunPrefs;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.EdgeToEdgeSupportMode;
 import org.telegram.ui.ActionBar.Theme;
@@ -90,20 +93,23 @@ import me.vkryl.android.animator.FactorAnimator;
 
 public class MainTabsActivity extends ViewPagerActivity implements NotificationCenter.NotificationCenterDelegate, FactorAnimator.Target {
 
-    public static final int TABS_COUNT = 4;
+    public static final int TABS_COUNT = 6;
     private static final int POSITION_CHATS = 0;
     private static final int POSITION_CONTACTS = 1;
-    private static final int POSITION_CALLS_OR_SETTINGS = 2;
-    private static final int POSITION_PROFILE = 3;
+    private static final int POSITION_MUSIC = 2;
+    private static final int POSITION_SETTINGS = 3;
+    private static final int POSITION_PROFILE = 4;
+    private static final int POSITION_CALLS = 5;
 
     private static final int INDEX_CHATS = 0;
     private static final int INDEX_CONTACTS = 1;
-    private static final int INDEX_SETTINGS = 2;
-    private static final int INDEX_CALLS = 3;
+    private static final int INDEX_MUSIC = 2;
+    private static final int INDEX_SETTINGS = 3;
     private static final int INDEX_PROFILE = 4;
+    private static final int INDEX_CALLS = 5;
 
     private static int indexToPosition(int index) {
-        return index > 2 ? index - 1 : index;
+        return index;
     }
 
     private static final int ANIMATOR_ID_TABS_VISIBLE = 0;
@@ -311,12 +317,13 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabsView.setPadding(dp(DialogsActivity.MAIN_TABS_MARGIN + 4), dp(DialogsActivity.MAIN_TABS_MARGIN + 4), dp(DialogsActivity.MAIN_TABS_MARGIN + 4), dp(DialogsActivity.MAIN_TABS_MARGIN + 4));
         tabsView.setMaxWidth(dp(328 + DialogsActivity.MAIN_TABS_MARGIN * 2));
 
-        tabs = new GlassTabView[5];
+        tabs = new GlassTabView[6];
         tabs[INDEX_CHATS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CHATS, R.string.MainTabsChats);
         tabs[INDEX_CONTACTS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CONTACTS, R.string.MainTabsContacts);
+        tabs[INDEX_MUSIC] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.MUSIC, R.string.Music);
         tabs[INDEX_SETTINGS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.SETTINGS, R.string.Settings);
-        tabs[INDEX_CALLS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CALLS, R.string.MainTabsCalls);
         tabs[INDEX_PROFILE] = GlassTabView.createAvatar(context, resourceProvider, currentAccount, R.string.MainTabsProfile);
+        tabs[INDEX_CALLS] = GlassTabView.createMainTab(context, resourceProvider, GlassTabView.TabAnimation.CALLS, R.string.MainTabsCalls);
         tabs[INDEX_CHATS].setOnLongClickListener(this::openFoldersSelector);
         tabs[INDEX_CONTACTS].setOnLongClickListener(this::openContactsSelector);
         tabs[INDEX_CALLS].setOnLongClickListener(this::openCallsSelector);
@@ -325,6 +332,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabsView.addTabToIgnoreClick(tabs[INDEX_CHATS]);
         tabsView.addTabToIgnoreClick(tabs[INDEX_CONTACTS]);
         tabsView.addTabToIgnoreClick(tabs[INDEX_PROFILE]);
+        tabsView.addTabToIgnoreClick(tabs[INDEX_MUSIC]);
         tabsView.addTabToIgnoreClick(tabs[INDEX_CALLS]);
 
         for (int index = 0; index < tabs.length; index++) {
@@ -352,6 +360,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             tabsView.setViewVisible(view, true, false);
         }
         checkUi_callTabVisible(getUserConfig().showCallsTab, false);
+        applyTabVisibility(false);
 
         selectTab(viewPager.getCurrentPosition(), false);
 
@@ -394,7 +403,26 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
         updateLayout();
         checkUnreadCount(false);
+        showLastCrashIfAny();
         return contentView;
+    }
+
+    private void showLastCrashIfAny() {
+        final String lastCrash = YunCrashReporter.takeLastCrash();
+        if (lastCrash == null) {
+            return;
+        }
+        AndroidUtilities.runOnUIThread(() -> {
+            if (getParentActivity() == null) {
+                return;
+            }
+            AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+            builder.setTitle("上次闪退日志");
+            builder.setMessage(lastCrash);
+            builder.setPositiveButton("复制", (dialog, which) -> AndroidUtilities.addToClipboard(lastCrash));
+            builder.setNegativeButton("关闭", null);
+            showDialog(builder.create());
+        });
     }
 
     private void checkUnreadCount(boolean animated) {
@@ -733,8 +761,8 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
         if (viewPager != null) {
             final int currentPosition = viewPager.getCurrentPosition();
-            if (currentPosition != POSITION_CALLS_OR_SETTINGS && dropCallsFragmentAfterPageScroll) {
-                dropFragmentAtPosition(POSITION_CALLS_OR_SETTINGS);
+            if (currentPosition != POSITION_CALLS && dropCallsFragmentAfterPageScroll) {
+                dropFragmentAtPosition(POSITION_CALLS);
                 dropCallsFragmentAfterPageScroll = false;
             }
             if (currentPosition != POSITION_PROFILE) {
@@ -773,7 +801,20 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
 
     @Override
     protected int getStartPosition() {
-        return POSITION_CHATS;
+        // 落在第一个可见的 tab 上，「我的」固定显示
+        if (YunPrefs.isTabVisible(YunPrefs.TAB_CHATS)) {
+            return POSITION_CHATS;
+        }
+        if (YunPrefs.isTabVisible(YunPrefs.TAB_CONTACTS)) {
+            return POSITION_CONTACTS;
+        }
+        if (YunPrefs.isTabVisible(YunPrefs.TAB_MUSIC)) {
+            return POSITION_MUSIC;
+        }
+        if (YunPrefs.isTabVisible(YunPrefs.TAB_SETTINGS)) {
+            return POSITION_SETTINGS;
+        }
+        return POSITION_PROFILE;
     }
 
     private DialogsActivity dialogsActivity;
@@ -813,13 +854,12 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             args.putBoolean("needFinishFragment", false);
             args.putBoolean("hasMainTabs", true);
             return new ContactsActivity(args);
-        } else if (position == POSITION_CALLS_OR_SETTINGS) {
-            if (getUserConfig().showCallsTab) {
-                Bundle args = new Bundle();
-                args.putBoolean("needFinishFragment", false);
-                args.putBoolean("hasMainTabs", true);
-                return new CallLogActivity(args);
-            }
+        } else if (position == POSITION_CALLS) {
+            Bundle args = new Bundle();
+            args.putBoolean("needFinishFragment", false);
+            args.putBoolean("hasMainTabs", true);
+            return new CallLogActivity(args);
+        } else if (position == POSITION_SETTINGS) {
             Bundle args = new Bundle();
             args.putBoolean("hasMainTabs", true);
             return new SettingsActivity(args);
@@ -829,6 +869,10 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             dialogsActivity = new DialogsActivity(args);
             dialogsActivity.setMainTabsActivityController(new MainTabsActivityControllerImpl());
             return dialogsActivity;
+        } else if (position == POSITION_MUSIC) {
+            Bundle args = new Bundle();
+            args.putBoolean("hasMainTabs", true);
+            return new MusicActivity(args);
         } else if (position == POSITION_PROFILE) {
             Bundle args = new Bundle();
             args.putLong("user_id", UserConfig.getInstance(currentAccount).getClientUserId());
@@ -892,6 +936,12 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     }
 
     private boolean canScrollInternal(MotionEvent ev, boolean forward) {
+        if (viewPager != null) {
+            final int target = viewPager.getCurrentPosition() + (forward ? 1 : -1);
+            if (target >= 0 && target < TABS_COUNT && !isPositionVisible(target)) {
+                return false;
+            }
+        }
         final BaseFragment fragment = getCurrentVisibleFragment();
         if (fragment instanceof TabFragmentDelegate) {
             final TabFragmentDelegate delegate = (TabFragmentDelegate) fragment;
@@ -994,12 +1044,12 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         } else if (id == NotificationCenter.callTabsVisibleToggled) {
             final boolean callTabsVisible = getUserConfig().showCallsTab;
             checkUi_callTabVisible(callTabsVisible, true);
-            if (viewPager != null && viewPager.getCurrentPosition() == POSITION_CALLS_OR_SETTINGS) {
-                viewPager.scrollToPosition(POSITION_CHATS);
-                selectTab(POSITION_CHATS, true);
+            if (viewPager != null && viewPager.getCurrentPosition() == POSITION_CALLS) {
+                viewPager.scrollToPosition(POSITION_PROFILE);
+                selectTab(POSITION_PROFILE, true);
                 dropCallsFragmentAfterPageScroll = true;
             } else {
-                dropFragmentAtPosition(POSITION_CALLS_OR_SETTINGS);
+                dropFragmentAtPosition(POSITION_CALLS);
             }
         } else if (id == NotificationCenter.mainUserInfoChanged) {
             if (tabs != null && tabs[INDEX_PROFILE] != null) {
@@ -1086,9 +1136,34 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         tabsView.setVisibility(factor > 0 ? View.VISIBLE : View.GONE);
     }
 
+    private void applyTabVisibility(boolean animated) {
+        if (tabsView == null || tabs == null) return;
+        tabsView.setViewVisible(tabs[INDEX_CHATS], YunPrefs.isTabVisible(YunPrefs.TAB_CHATS), animated);
+        tabsView.setViewVisible(tabs[INDEX_CONTACTS], YunPrefs.isTabVisible(YunPrefs.TAB_CONTACTS), animated);
+        tabsView.setViewVisible(tabs[INDEX_MUSIC], YunPrefs.isTabVisible(YunPrefs.TAB_MUSIC), animated);
+        tabsView.setViewVisible(tabs[INDEX_SETTINGS], YunPrefs.isTabVisible(YunPrefs.TAB_SETTINGS), animated);
+    }
+
+    private boolean isPositionVisible(int position) {
+        switch (position) {
+            case POSITION_CHATS:
+                return YunPrefs.isTabVisible(YunPrefs.TAB_CHATS);
+            case POSITION_CONTACTS:
+                return YunPrefs.isTabVisible(YunPrefs.TAB_CONTACTS);
+            case POSITION_MUSIC:
+                return YunPrefs.isTabVisible(YunPrefs.TAB_MUSIC);
+            case POSITION_SETTINGS:
+                return YunPrefs.isTabVisible(YunPrefs.TAB_SETTINGS);
+            case POSITION_CALLS:
+                return getUserConfig().showCallsTab;
+            case POSITION_PROFILE:
+            default:
+                return true;
+        }
+    }
+
     private void checkUi_callTabVisible(boolean callTabsVisible, boolean animated) {
         if (tabsView != null) {
-            tabsView.setViewVisible(tabs[INDEX_SETTINGS], !callTabsVisible, animated);
             tabsView.setViewVisible(tabs[INDEX_CALLS], callTabsVisible, animated);
         }
     }

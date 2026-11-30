@@ -44,7 +44,7 @@ public class IconNameActivity extends BaseFragment {
             R.mipmap.icon_a_launcher,
             R.mipmap.icon_b_launcher,
             R.mipmap.icon_c_launcher,
-            R.mipmap.ic_launcher
+            R.mipmap.icon_a_launcher
     };
 
     private LinearLayout content;
@@ -140,7 +140,7 @@ public class IconNameActivity extends BaseFragment {
         for (int i = 0; i < ICON_IDS.length; i++) {
             final String id = ICON_IDS[i];
             Drawable preview = ApplicationLoader.applicationContext.getDrawable(ICON_RES[i]);
-            addRow(context, iconCard, ICON_LABELS[i], i == 3 ? "当前 Yun 图标" : "人物头像", preview, id.equals(currentIcon), () -> {
+            addRow(context, iconCard, ICON_LABELS[i], i == 3 ? "默认图标（与白裙相同）" : "人物头像", preview, id.equals(currentIcon), () -> {
                 currentIcon = id;
                 apply();
                 rebuild(context);

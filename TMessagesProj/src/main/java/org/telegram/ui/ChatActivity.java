@@ -1234,6 +1234,7 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_DELETE_STICKER_FROM_FAVORITES = 21;
     public final static int OPTION_COPY_LINK = 22;
     public final static int OPTION_COPY_MEDIA_LINK = 36;
+    public final static int OPTION_ADD_TO_YUN_MUSIC = 37;
     public final static int OPTION_REPORT_CHAT = 23;
     public final static int OPTION_CANCEL_SENDING = 24;
     public final static int OPTION_UNVOTE = 25;
@@ -34095,6 +34096,10 @@ public class ChatActivity extends BaseFragment implements
                 chatActivityEnterView.addRecentGif(document);
                 break;
             }
+            case OPTION_ADD_TO_YUN_MUSIC: {
+                YunMusicDialogs.showAddToCategory(this, selectedObject);
+                break;
+            }
             case OPTION_SUGGESTION_EDIT_MESSAGE:
             case OPTION_EDIT: {
                 if (selectedObjectToEditCaption != null) {
@@ -46218,6 +46223,12 @@ public class ChatActivity extends BaseFragment implements
             deleteIconRes = R.drawable.msg_delete_auto;
         } else {
             deleteIconRes = R.drawable.msg_delete;
+        }
+
+        if (message.isMusic() && message.getId() > 0 && message.getDialogId() != 0) {
+            items.add("添加到音乐");
+            options.add(OPTION_ADD_TO_YUN_MUSIC);
+            icons.add(R.drawable.msg_filled_data_music);
         }
 
         if (type == -1) {

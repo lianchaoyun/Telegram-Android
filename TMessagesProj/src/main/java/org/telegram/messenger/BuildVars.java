@@ -60,6 +60,7 @@ public class BuildVars {
                 });
             }
         }
+        YunCrashReporter.install();
     }
 
     public static boolean useInvoiceBilling() {

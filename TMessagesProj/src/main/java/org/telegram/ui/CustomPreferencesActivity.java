@@ -73,6 +73,18 @@ public class CustomPreferencesActivity extends BaseFragment {
         addClickableRow(context, connectCard, "应用图标与名称", "切换桌面名称与图标", v -> {
             presentFragment(new IconNameActivity());
         });
+        addInfoRow(context, connectCard, "客户端版本", BuildVars.BUILD_VERSION_STRING + " (" + SharedConfig.buildVersion() + ")", true);
+        addActionRow(context, connectCard, "检查更新", "从自建更新服务检查新版本", true, v -> {
+            if (getParentActivity() instanceof LaunchActivity) {
+                ((LaunchActivity) getParentActivity()).checkAppUpdate(true, null);
+                Toast.makeText(getParentActivity(), "正在检查更新…", Toast.LENGTH_SHORT).show();
+            }
+        });
+        addActionRow(context, connectCard, "打开下载页", "在浏览器中打开发布页", false, v -> {
+            if (getParentActivity() != null) {
+                Browser.openUrlInSystemBrowser(getParentActivity(), "http://192.168.8.101/apps/download/");
+            }
+        });
         root.addView(connectCard, cardParams(12));
 
         tabsCard = createCard(context);

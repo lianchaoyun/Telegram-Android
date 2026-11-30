@@ -646,9 +646,6 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         items.add(UItem.asCustomShadow(topView, 200 - 12));
 
         items.add(SettingCell.Factory.of(27, 0xFF3B82F6, 0xFF6FB1FF, R.drawable.settings_features, "自定义", "服务器 · 图标名称 · 实验室 · 底部 tab"));
-        items.add(SettingCell.Factory.of(28, 0, 0, 0, "客户端版本", null, BuildVars.BUILD_VERSION_STRING + " (" + SharedConfig.buildVersion() + ")"));
-        items.add(SettingCell.Factory.of(29, 0, 0, 0, "检查更新", "从自建更新服务检查新版本", null));
-        items.add(SettingCell.Factory.of(30, 0, 0, 0, "打开下载页", "在浏览器中打开发布页", null));
         items.add(UItem.asShadow(null));
 
         accountNumbers.clear();
@@ -930,19 +927,6 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
             }
             case 27: {
                 presentFragment(new CustomPreferencesActivity());
-                break;
-            }
-            case 29: {
-                if (getParentActivity() instanceof LaunchActivity) {
-                    ((LaunchActivity) getParentActivity()).checkAppUpdate(true, null);
-                    Toast.makeText(getParentActivity(), "正在检查更新…", Toast.LENGTH_SHORT).show();
-                }
-                break;
-            }
-            case 30: {
-                if (getParentActivity() != null) {
-                    Browser.openUrlInSystemBrowser(getParentActivity(), "http://192.168.8.101/apps/download/");
-                }
                 break;
             }
         }

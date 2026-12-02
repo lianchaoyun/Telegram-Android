@@ -59,12 +59,12 @@ public class VideoPickerActivity extends BaseFragment {
 
     @Override
     public View createView(Context context) {
-        actionBar.setAllowOverlayTitle(true);
+        actionBar.setAllowOverlayTitle(false);
         actionBar.setOccupyStatusBar(true);
         actionBar.setBackgroundColor(Color.TRANSPARENT);
         actionBar.setTitleColor(Color.WHITE);
         actionBar.setItemsColor(Color.WHITE, false);
-        actionBar.setTitle("挑选视频");
+        actionBar.setTitle("列表");
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
 
         final ActionBarMenuItem menuItem = actionBar.createMenu().addItem(10, R.drawable.ic_ab_other);
@@ -81,16 +81,12 @@ public class VideoPickerActivity extends BaseFragment {
 
         final FrameLayout container = new FrameLayout(context);
         container.setBackgroundColor(Color.BLACK);
-        if (hasMainTabs) {
-            container.setPadding(0, AndroidUtilities.dp(56) + AndroidUtilities.statusBarHeight, 0, 0);
-        }
 
         gridView = new RecyclerView(context);
         gridView.setLayoutManager(new GridLayoutManager(context, 2));
         gridView.setAdapter(adapter = new Adapter(context));
         gridView.setBackgroundColor(Color.BLACK);
-        gridView.setPadding(0, 0, 0, AndroidUtilities.navigationBarHeight
-                + (hasMainTabs ? AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS) : AndroidUtilities.dp(8)));
+        gridView.setPadding(0, 0, 0, AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(8));
         gridView.setClipToPadding(false);
         gridView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -183,6 +179,7 @@ public class VideoPickerActivity extends BaseFragment {
         }
         final Bundle args = new Bundle();
         args.putBoolean("hasMainTabs", hasMainTabs);
+        args.putBoolean("pushed", true);
         args.putBoolean("ordered", true);
         args.putInt("seed", FIXED_SEED);
         args.putInt("startIndex", position);

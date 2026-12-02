@@ -33,7 +33,6 @@ import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.VideoPlayer;
 
@@ -47,8 +46,11 @@ public class VideoFeedActivity extends BaseFragment {
 
     private static final int MENU_LIST = 1;
     private static final int MENU_REFRESH = 2;
+    private static final int MENU_BROWSER = 3;
+    private static final int MENU_COPY = 4;
 
     private final boolean hasMainTabs;
+    private final boolean pushed;
     private final boolean orderedMode;
     private final String interest;
     private final int startIndex;
@@ -67,6 +69,7 @@ public class VideoFeedActivity extends BaseFragment {
     private ProgressBar loadingView;
     private TextView emptyView;
     private ActionBarMenuItem menuItem;
+    private YunVideoApi.Item activeItem;
 
     public VideoFeedActivity() {
         this(null);
@@ -75,6 +78,7 @@ public class VideoFeedActivity extends BaseFragment {
     public VideoFeedActivity(Bundle args) {
         super(args);
         hasMainTabs = args != null && args.getBoolean("hasMainTabs", false);
+        pushed = args != null && args.getBoolean("pushed", false);
         orderedMode = args != null && args.getBoolean("ordered", false);
         interest = args != null ? args.getString("interest", null) : null;
         seed = args != null ? args.getInt("seed", 0) : 0;
@@ -107,10 +111,12 @@ public class VideoFeedActivity extends BaseFragment {
             actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         }
         menuItem = actionBar.createMenu().addItem(10, R.drawable.ic_ab_other);
-        menuItem.addSubItem(MENU_LIST, R.drawable.msg_actions, "列表挑选");
+        menuItem.addSubItem(MENU_LIST, R.drawable.msg_actions, "列表");
         if (!orderedMode) {
             menuItem.addSubItem(MENU_REFRESH, R.drawable.ic_ab_other, "换一批");
         }
+        menuItem.addSubItem(MENU_BROWSER, R.drawable.msg_openin, "浏览器打开");
+        menuItem.addSubItem(MENU_COPY, R.drawable.msg_copy, "复制链接");
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -120,13 +126,17 @@ public class VideoFeedActivity extends BaseFragment {
                     showPicker();
                 } else if (id == MENU_REFRESH) {
                     refresh();
+                } else if (id == MENU_BROWSER) {
+                    openActiveInBrowser();
+                } else if (id == MENU_COPY) {
+                    copyActiveLink();
                 }
             }
         });
 
         final FrameLayout container = new FrameLayout(context);
         container.setBackgroundColor(Color.BLACK);
-        if (hasMainTabs) {
+        if (hasMainTabs && !pushed) {
             container.setPadding(0, AndroidUtilities.dp(56) + AndroidUtilities.statusBarHeight, 0, 0);
         }
 
@@ -211,6 +221,7 @@ public class VideoFeedActivity extends BaseFragment {
                     }
                     listView.post(VideoFeedActivity.this::updateActivePage);
                 });
+                AndroidUtilities.runOnUIThread(this::updateActivePage, 500);
             }
         });
     }
@@ -269,7 +280,6 @@ public class VideoFeedActivity extends BaseFragment {
         }
         presentFragment(new VideoPickerActivity(args));
     }
-
     private void updateEmptyView(boolean error) {
         if (emptyView == null) {
             return;
@@ -287,11 +297,29 @@ public class VideoFeedActivity extends BaseFragment {
             return;
         }
         final View snap = snapHelper.findSnapView(layoutManager);
+        if (snap != null) {
+            final int position = layoutManager.getPosition(snap);
+            if (position >= 0 && position < items.size()) {
+                activeItem = items.get(position);
+            }
+        }
         for (int i = 0; i < listView.getChildCount(); i++) {
             final View child = listView.getChildAt(i);
             if (child instanceof VideoPageView) {
                 ((VideoPageView) child).setActive(child == snap);
             }
+        }
+    }
+
+    private void openActiveInBrowser() {
+        if (activeItem != null && getParentActivity() != null) {
+            Browser.openUrlInSystemBrowser(getParentActivity(), activeItem.playbackUrl());
+        }
+    }
+
+    private void copyActiveLink() {
+        if (activeItem != null) {
+            AndroidUtilities.addToClipboard(activeItem.playbackUrl());
         }
     }
 
@@ -340,6 +368,7 @@ public class VideoFeedActivity extends BaseFragment {
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
             ((VideoPageView) holder.itemView).bind(items.get(position));
+            listView.post(VideoFeedActivity.this::updateActivePage);
         }
 
         @Override
@@ -362,7 +391,6 @@ public class VideoFeedActivity extends BaseFragment {
         private final TextView errorView;
         private final TextView titleView;
         private final TextView subtitleView;
-        private final ImageView menuView;
 
         private YunVideoApi.Item item;
         private VideoPlayer player;
@@ -408,15 +436,6 @@ public class VideoFeedActivity extends BaseFragment {
                     LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
                     Gravity.LEFT | Gravity.BOTTOM, 16, 0, 72, bottomInfoMargin()));
 
-            menuView = new ImageView(context);
-            menuView.setImageResource(R.drawable.msg_actions);
-            menuView.setColorFilter(Color.WHITE);
-            menuView.setScaleType(ImageView.ScaleType.CENTER);
-            menuView.setContentDescription("更多");
-            menuView.setOnClickListener(v -> showPageMenu());
-            addView(menuView, LayoutHelper.createFrame(
-                    44, 44, Gravity.RIGHT | Gravity.BOTTOM, 0, 0, 12, bottomInfoMargin() - 4));
-
             progressView = new ProgressBar(context);
             progressView.getIndeterminateDrawable().setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
             progressView.setVisibility(View.GONE);
@@ -428,7 +447,6 @@ public class VideoFeedActivity extends BaseFragment {
             errorView.setTextColor(Color.WHITE);
             errorView.setGravity(Gravity.CENTER);
             errorView.setVisibility(View.GONE);
-            errorView.setOnClickListener(v -> openInBrowser());
             addView(errorView, LayoutHelper.createFrame(
                     LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
 
@@ -436,6 +454,9 @@ public class VideoFeedActivity extends BaseFragment {
         }
 
         private int bottomInfoMargin() {
+            if (pushed) {
+                return AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(16);
+            }
             return hasMainTabs ? AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS + 12) : AndroidUtilities.dp(16);
         }
 
@@ -448,6 +469,7 @@ public class VideoFeedActivity extends BaseFragment {
             progressView.setVisibility(View.GONE);
             titleView.setText(item.title);
             subtitleView.setText(TextUtils.isEmpty(item.group) ? "" : item.group);
+            coverView.setScaleType(item.isImage() ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
             YunVideoApi.loadImage(item.coverFull(), coverView);
 
             if (item.isVideo() && item.isSupportedVideo()) {
@@ -470,7 +492,7 @@ public class VideoFeedActivity extends BaseFragment {
 
                     @Override
                     public void onError(VideoPlayer videoPlayer, Exception e) {
-                        showPlaybackError();
+                        showPlaybackError(e);
                     }
 
                     @Override
@@ -500,11 +522,16 @@ public class VideoFeedActivity extends BaseFragment {
         }
 
         private void showPlaybackError() {
+            showPlaybackError(null);
+        }
+
+        private void showPlaybackError(Exception e) {
             if (progressView != null) {
                 progressView.setVisibility(View.GONE);
             }
             if (errorView != null) {
-                errorView.setText("无法播放，点击用浏览器打开");
+                final String detail = e == null ? "" : " (" + e.getClass().getSimpleName() + ")";
+                errorView.setText("无法播放" + detail + " · 点击用浏览器打开");
                 errorView.setVisibility(View.VISIBLE);
             }
         }
@@ -540,22 +567,6 @@ public class VideoFeedActivity extends BaseFragment {
             }
         }
 
-        private void showPageMenu() {
-            if (item == null || getParentActivity() == null) {
-                return;
-            }
-            ItemOptions.makeOptions(VideoFeedActivity.this, menuView)
-                    .add(R.drawable.msg_openin, "浏览器打开", this::openInBrowser)
-                    .add(R.drawable.msg_copy, "复制链接", () -> AndroidUtilities.addToClipboard(item.playbackUrl()))
-                    .show();
-        }
-
-        private void openInBrowser() {
-            if (item != null && getParentActivity() != null) {
-                Browser.openUrlInSystemBrowser(getParentActivity(), item.playbackUrl());
-            }
-        }
-
         @Override
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
@@ -571,7 +582,7 @@ public class VideoFeedActivity extends BaseFragment {
             if (viewW <= 0 || viewH <= 0) {
                 return;
             }
-            final float scale = Math.max(viewW / videoWidth, viewH / videoHeight);
+            final float scale = Math.min(viewW / videoWidth, viewH / videoHeight);
             final float dx = (viewW - videoWidth * scale) / 2f;
             final float dy = (viewH - videoHeight * scale) / 2f;
             final Matrix matrix = new Matrix();

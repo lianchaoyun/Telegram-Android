@@ -70,12 +70,22 @@ public final class YunVideoApi {
         public static Item fromJson(JSONObject object) {
             final Item item = new Item();
             item.id = object.optLong("id");
-            item.url = object.optString("url");
-            item.coverUrl = object.optString("cover_url", object.optString("cover"));
-            item.title = object.optString("title");
-            item.group = object.optString("group_name", object.optString("group"));
-            item.type = object.optString("type", "video");
+            item.url = clean(object.optString("url", ""));
+            item.coverUrl = clean(object.optString("cover_url", clean(object.optString("cover", ""))));
+            item.title = clean(object.optString("title", ""));
+            item.group = clean(object.optString("group_name", clean(object.optString("group", ""))));
+            item.type = clean(object.optString("type", "video"));
+            if (TextUtils.isEmpty(item.type)) {
+                item.type = "video";
+            }
             return item;
+        }
+
+        private static String clean(String value) {
+            if (value == null || "null".equalsIgnoreCase(value)) {
+                return "";
+            }
+            return value;
         }
     }
 

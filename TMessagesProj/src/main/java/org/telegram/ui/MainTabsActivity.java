@@ -883,7 +883,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         } else if (position == POSITION_VIDEO) {
             Bundle args = new Bundle();
             args.putBoolean("hasMainTabs", true);
-            return new VideoFeedActivity(args);
+            return new VideoPickerActivity(args);
         } else if (position == POSITION_PROFILE) {
             Bundle args = new Bundle();
             args.putLong("user_id", UserConfig.getInstance(currentAccount).getClientUserId());

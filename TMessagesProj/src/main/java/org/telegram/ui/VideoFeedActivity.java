@@ -9,7 +9,10 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.TypedValue;
+import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
@@ -107,7 +110,7 @@ public class VideoFeedActivity extends BaseFragment {
         actionBar.setTitleColor(Color.WHITE);
         actionBar.setItemsColor(Color.WHITE, false);
         actionBar.setTitle("视频");
-        if (!hasMainTabs) {
+        if (!hasMainTabs || pushed) {
             actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         }
         menuItem = actionBar.createMenu().addItem(10, R.drawable.ic_ab_other);
@@ -123,7 +126,11 @@ public class VideoFeedActivity extends BaseFragment {
                 if (id == -1) {
                     finishFragment();
                 } else if (id == MENU_LIST) {
-                    showPicker();
+                    if (pushed) {
+                        finishFragment();
+                    } else {
+                        showPicker();
+                    }
                 } else if (id == MENU_REFRESH) {
                     refresh();
                 } else if (id == MENU_BROWSER) {
@@ -397,6 +404,12 @@ public class VideoFeedActivity extends BaseFragment {
         private boolean active;
         private int videoWidth, videoHeight;
 
+        private final ScaleGestureDetector scaleDetector;
+        private final GestureDetector gestureDetector;
+        private float extraScale = 1f;
+        private float extraTx, extraTy;
+        private float lastTouchX, lastTouchY;
+
         VideoPageView(Context context) {
             super(context);
             setBackgroundColor(Color.BLACK);
@@ -450,7 +463,62 @@ public class VideoFeedActivity extends BaseFragment {
             addView(errorView, LayoutHelper.createFrame(
                     LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
 
-            setOnClickListener(v -> togglePlayback());
+            gestureDetector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
+                @Override
+                public boolean onSingleTapConfirmed(MotionEvent e) {
+                    togglePlayback();
+                    return true;
+                }
+
+                @Override
+                public boolean onDoubleTap(MotionEvent e) {
+                    if (extraScale > 1.01f) {
+                        extraScale = 1f;
+                        extraTx = 0f;
+                        extraTy = 0f;
+                    } else {
+                        extraScale = 2f;
+                        extraTx = (getWidth() / 2f - e.getX()) * (extraScale - 1f);
+                        extraTy = (getHeight() / 2f - e.getY()) * (extraScale - 1f);
+                    }
+                    clampAndApply();
+                    return true;
+                }
+            });
+            scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override
+                public boolean onScale(ScaleGestureDetector detector) {
+                    final float newScale = Math.max(1f, Math.min(4f, extraScale * detector.getScaleFactor()));
+                    final float factor = newScale / extraScale;
+                    if (factor != 1f) {
+                        final float focusX = detector.getFocusX();
+                        final float focusY = detector.getFocusY();
+                        extraTx = focusX - (focusX - extraTx) * factor;
+                        extraTy = focusY - (focusY - extraTy) * factor;
+                        extraScale = newScale;
+                        clampAndApply();
+                    }
+                    return true;
+                }
+            });
+            setOnTouchListener((v, event) -> {
+                scaleDetector.onTouchEvent(event);
+                gestureDetector.onTouchEvent(event);
+                final int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    lastTouchX = event.getX();
+                    lastTouchY = event.getY();
+                } else if (action == MotionEvent.ACTION_MOVE) {
+                    if (extraScale > 1.01f && !scaleDetector.isInProgress()) {
+                        extraTx += event.getX() - lastTouchX;
+                        extraTy += event.getY() - lastTouchY;
+                        clampAndApply();
+                    }
+                    lastTouchX = event.getX();
+                    lastTouchY = event.getY();
+                }
+                return scaleDetector.isInProgress() || extraScale > 1.01f;
+            });
         }
 
         /** LayoutHelper 的边距单位是 dp，这里不能用 px。 */
@@ -465,6 +533,13 @@ public class VideoFeedActivity extends BaseFragment {
             release();
             this.item = item;
             active = false;
+            extraScale = 1f;
+            extraTx = 0f;
+            extraTy = 0f;
+            coverView.setScaleX(1f);
+            coverView.setScaleY(1f);
+            coverView.setTranslationX(0f);
+            coverView.setTranslationY(0f);
             errorView.setVisibility(View.GONE);
             progressView.setVisibility(View.GONE);
             coverView.setVisibility(View.VISIBLE);
@@ -570,6 +645,26 @@ public class VideoFeedActivity extends BaseFragment {
             }
         }
 
+        private void clampAndApply() {
+            if (extraScale <= 1.01f) {
+                extraScale = 1f;
+                extraTx = 0f;
+                extraTy = 0f;
+            } else {
+                final float maxX = Math.max(0f, getWidth() * (extraScale - 1f) / 2f);
+                final float maxY = Math.max(0f, getHeight() * (extraScale - 1f) / 2f);
+                extraTx = Math.max(-maxX, Math.min(maxX, extraTx));
+                extraTy = Math.max(-maxY, Math.min(maxY, extraTy));
+            }
+            if (item != null && item.isVideo()) {
+                updateTextureMatrix();
+            }
+            coverView.setScaleX(extraScale);
+            coverView.setScaleY(extraScale);
+            coverView.setTranslationX(extraTx);
+            coverView.setTranslationY(extraTy);
+        }
+
         @Override
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
@@ -585,9 +680,10 @@ public class VideoFeedActivity extends BaseFragment {
             if (viewW <= 0 || viewH <= 0) {
                 return;
             }
-            final float scale = Math.min(viewW / videoWidth, viewH / videoHeight);
-            final float dx = (viewW - videoWidth * scale) / 2f;
-            final float dy = (viewH - videoHeight * scale) / 2f;
+            final float baseScale = Math.min(viewW / videoWidth, viewH / videoHeight);
+            final float scale = baseScale * extraScale;
+            final float dx = (viewW - videoWidth * scale) / 2f + extraTx;
+            final float dy = (viewH - videoHeight * scale) / 2f + extraTy;
             final Matrix matrix = new Matrix();
             matrix.setScale(scale, scale);
             matrix.postTranslate(dx, dy);

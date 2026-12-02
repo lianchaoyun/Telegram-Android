@@ -59,15 +59,18 @@ public class VideoPickerActivity extends BaseFragment {
 
     @Override
     public View createView(Context context) {
-        actionBar.setAllowOverlayTitle(false);
+        actionBar.setAllowOverlayTitle(hasMainTabs);
         actionBar.setOccupyStatusBar(true);
-        actionBar.setBackgroundColor(Color.BLACK);
+        actionBar.setBackgroundColor(hasMainTabs ? Color.TRANSPARENT : Color.BLACK);
         actionBar.setTitleColor(Color.WHITE);
         actionBar.setItemsColor(Color.WHITE, false);
-        actionBar.setTitle("列表");
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setTitle(hasMainTabs ? "视频" : "列表");
+        if (!hasMainTabs) {
+            actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        }
 
         final ActionBarMenuItem menuItem = actionBar.createMenu().addItem(10, R.drawable.ic_ab_other);
+        menuItem.addSubItem(11, R.drawable.msg_actions, "随机刷");
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -75,18 +78,24 @@ public class VideoPickerActivity extends BaseFragment {
                     finishFragment();
                 } else if (id == 10) {
                     showFilterMenu(menuItem);
+                } else if (id == 11) {
+                    openRandomFeed();
                 }
             }
         });
 
         final FrameLayout container = new FrameLayout(context);
         container.setBackgroundColor(Color.BLACK);
+        if (hasMainTabs) {
+            container.setPadding(0, AndroidUtilities.dp(56) + AndroidUtilities.statusBarHeight, 0, 0);
+        }
 
         gridView = new RecyclerView(context);
         gridView.setLayoutManager(new GridLayoutManager(context, 2));
         gridView.setAdapter(adapter = new Adapter(context));
         gridView.setBackgroundColor(Color.BLACK);
-        gridView.setPadding(0, 0, 0, AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(8));
+        gridView.setPadding(0, 0, 0, AndroidUtilities.navigationBarHeight
+                + (hasMainTabs ? AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS) : AndroidUtilities.dp(8)));
         gridView.setClipToPadding(false);
         gridView.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -167,6 +176,13 @@ public class VideoPickerActivity extends BaseFragment {
             adapter.notifyItemRangeInserted(start, list.size());
             nextPage++;
         });
+    }
+
+    private void openRandomFeed() {
+        final Bundle args = new Bundle();
+        args.putBoolean("hasMainTabs", false);
+        args.putBoolean("pushed", true);
+        presentFragment(new VideoFeedActivity(args));
     }
 
     private void openFeed(int position) {

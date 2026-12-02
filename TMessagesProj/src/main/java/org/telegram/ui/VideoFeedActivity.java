@@ -2,7 +2,6 @@ package org.telegram.ui;
 
 import android.content.Context;
 import android.graphics.Color;
-import android.graphics.Matrix;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.Drawable;
@@ -406,7 +405,9 @@ public class VideoFeedActivity extends BaseFragment {
      */
     private class VideoPageView extends FrameLayout {
 
-        private final ImageView coverView;
+        private final ImageView imageView;
+        private final AspectRatioFrameLayout videoContainer;
+        private final ImageView videoCoverView;
         private final TextureView textureView;
         private final View bottomScrim;
         private final FrameLayout controlsView;
@@ -429,7 +430,6 @@ public class VideoFeedActivity extends BaseFragment {
         private boolean seeking;
         private boolean firstFrameRendered;
         private boolean isVideoPage;
-        private int videoWidth, videoHeight;
         private float extraScale = 1f;
         private float extraTx, extraTy;
         private float lastTouchX, lastTouchY;
@@ -458,14 +458,26 @@ public class VideoFeedActivity extends BaseFragment {
             super(context);
             setBackgroundColor(Color.BLACK);
 
-            coverView = new ImageView(context);
-            coverView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            addView(coverView, LayoutHelper.createFrame(
+            imageView = new ImageView(context);
+            imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            imageView.setVisibility(View.GONE);
+            addView(imageView, LayoutHelper.createFrame(
+                    LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+
+            // 与内置 PhotoViewer 相同：AspectRatioFrameLayout 按视频比例测量并居中，TextureView 只负责渲染
+            videoContainer = new AspectRatioFrameLayout(context);
+            videoContainer.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+            addView(videoContainer, LayoutHelper.createFrame(
+                    LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER));
+
+            videoCoverView = new ImageView(context);
+            videoCoverView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            videoContainer.addView(videoCoverView, LayoutHelper.createFrame(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
             textureView = new TextureView(context);
             textureView.setOpaque(false);
-            addView(textureView, LayoutHelper.createFrame(
+            videoContainer.addView(textureView, LayoutHelper.createFrame(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
             if (pushed) {
@@ -767,23 +779,36 @@ public class VideoFeedActivity extends BaseFragment {
         }
 
         void bind(YunVideoApi.Item item) {
-            release();
+            if (player != null) {
+                player.pause();
+            }
+            stopProgressUpdates();
             this.item = item;
             active = false;
             firstFrameRendered = false;
-            videoWidth = 0;
-            videoHeight = 0;
             extraScale = 1f;
             extraTx = 0f;
             extraTy = 0f;
             seeking = false;
             isVideoPage = item.isVideo() && item.isSupportedVideo();
-            applyTransform();
+            final boolean isImagePage = item.isImage();
+
+            imageView.setScaleX(1f);
+            imageView.setScaleY(1f);
+            imageView.setTranslationX(0f);
+            imageView.setTranslationY(0f);
+            videoContainer.setScaleX(1f);
+            videoContainer.setScaleY(1f);
+            videoContainer.setTranslationX(0f);
+            videoContainer.setTranslationY(0f);
+            videoContainer.setAspectRatio(0f, 0);
+            videoContainer.setVisibility(isImagePage ? View.GONE : View.VISIBLE);
+            imageView.setVisibility(isImagePage ? View.VISIBLE : View.GONE);
 
             errorContainer.setVisibility(View.GONE);
             bufferView.setVisibility(View.GONE);
-            coverView.setVisibility(View.VISIBLE);
-            textureView.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
+            videoCoverView.setVisibility(View.VISIBLE);
+            textureView.setVisibility(View.GONE);
             bottomScrim.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
             playButton.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
             seekRow.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
@@ -795,8 +820,11 @@ public class VideoFeedActivity extends BaseFragment {
 
             titleView.setText(item.title);
             subtitleView.setText(TextUtils.isEmpty(item.group) ? "" : item.group);
-            coverView.setScaleType(item.isImage() ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
-            YunVideoApi.loadImage(item.coverFull(), coverView);
+            if (isImagePage) {
+                YunVideoApi.loadImage(item.coverFull(), imageView);
+            } else {
+                YunVideoApi.loadImage(item.coverFull(), videoCoverView);
+            }
 
             updateMuteIcon();
             controlsVisible = true;
@@ -814,54 +842,10 @@ public class VideoFeedActivity extends BaseFragment {
             if (item == null || !isVideoPage) {
                 return;
             }
-            release();
             errorContainer.setVisibility(View.GONE);
             bufferView.setVisibility(firstFrameRendered ? View.GONE : View.VISIBLE);
             try {
-                player = new VideoPlayer(false, false);
-                player.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
-                    @Override
-                    public void onStateChanged(boolean playWhenReady, int playbackState) {
-                        if (player == null) {
-                            return;
-                        }
-                        if (playbackState == 2) {
-                            if (!firstFrameRendered) {
-                                bufferView.setVisibility(View.VISIBLE);
-                            }
-                        } else if (playbackState == 3 || playbackState == 4) {
-                            bufferView.setVisibility(View.GONE);
-                        }
-                        updatePlayButton();
-                        if (playbackState == 3) {
-                            if (controlsVisible) {
-                                scheduleHideControls();
-                            }
-                        }
-                    }
-
-                    @Override
-                    public void onError(VideoPlayer videoPlayer, Exception e) {
-                        showPlaybackError(e);
-                    }
-
-                    @Override
-                    public void onVideoSizeChanged(int width, int height, int unappliedRotationDegrees, float pixelWidthHeightRatio) {
-                        videoWidth = width;
-                        videoHeight = height;
-                        updateTextureMatrix();
-                    }
-
-                    @Override
-                    public void onRenderedFirstFrame() {
-                        firstFrameRendered = true;
-                        textureView.setVisibility(View.VISIBLE);
-                        coverView.setVisibility(View.GONE);
-                        bufferView.setVisibility(View.GONE);
-                    }
-                });
-                player.setTextureView(textureView);
-                player.setLooping(true);
+                ensurePlayer();
                 player.setMute(muted);
                 player.preparePlayer(Uri.parse(item.playbackUrl()), "other");
                 if (active) {
@@ -873,6 +857,58 @@ public class VideoFeedActivity extends BaseFragment {
             } catch (Throwable e) {
                 showPlaybackError(null);
             }
+        }
+
+        /** 复用与内置播放器相同的 VideoPlayer，切换视频只更换媒体源，避免反复绑定 Surface。 */
+        private void ensurePlayer() {
+            if (player != null) {
+                return;
+            }
+            player = new VideoPlayer(false, false);
+            player.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
+                @Override
+                public void onStateChanged(boolean playWhenReady, int playbackState) {
+                    if (player == null) {
+                        return;
+                    }
+                    if (playbackState == 2) {
+                        if (!firstFrameRendered) {
+                            bufferView.setVisibility(View.VISIBLE);
+                        }
+                    } else if (playbackState == 3 || playbackState == 4) {
+                        bufferView.setVisibility(View.GONE);
+                    }
+                    updatePlayButton();
+                    if (playbackState == 3) {
+                        if (controlsVisible) {
+                            scheduleHideControls();
+                        }
+                    }
+                }
+
+                @Override
+                public void onError(VideoPlayer videoPlayer, Exception e) {
+                    showPlaybackError(e);
+                }
+
+                @Override
+                public void onVideoSizeChanged(int width, int height, int unappliedRotationDegrees, float pixelWidthHeightRatio) {
+                    // 与 PhotoViewer 一致：按比例测量并交给 AspectRatioFrameLayout 居中，同时处理旋转信息
+                    final float ratio = height == 0 ? 1f : (width * pixelWidthHeightRatio) / height;
+                    videoContainer.setAspectRatio(ratio, unappliedRotationDegrees);
+                    clampAndApply();
+                }
+
+                @Override
+                public void onRenderedFirstFrame() {
+                    firstFrameRendered = true;
+                    textureView.setVisibility(View.VISIBLE);
+                    videoCoverView.setVisibility(View.GONE);
+                    bufferView.setVisibility(View.GONE);
+                }
+            });
+            player.setTextureView(textureView);
+            player.setLooping(true);
         }
 
         private void retryPlayback() {
@@ -1037,13 +1073,14 @@ public class VideoFeedActivity extends BaseFragment {
         }
 
         private void clampAndApply() {
+            final View target = item != null && item.isImage() ? imageView : videoContainer;
             if (extraScale <= 1.01f) {
                 extraScale = 1f;
                 extraTx = 0f;
                 extraTy = 0f;
             } else {
-                final float maxX = Math.max(0f, getWidth() * (extraScale - 1f) / 2f);
-                final float maxY = Math.max(0f, getHeight() * (extraScale - 1f) / 2f);
+                final float maxX = Math.max(0f, target.getWidth() * (extraScale - 1f) / 2f);
+                final float maxY = Math.max(0f, target.getHeight() * (extraScale - 1f) / 2f);
                 extraTx = Math.max(-maxX, Math.min(maxX, extraTx));
                 extraTy = Math.max(-maxY, Math.min(maxY, extraTy));
             }
@@ -1051,38 +1088,20 @@ public class VideoFeedActivity extends BaseFragment {
         }
 
         private void applyTransform() {
-            if (item != null && isVideoPage) {
-                updateTextureMatrix();
+            if (item == null) {
+                return;
             }
-            coverView.setScaleX(extraScale);
-            coverView.setScaleY(extraScale);
-            coverView.setTranslationX(extraTx);
-            coverView.setTranslationY(extraTy);
+            final View target = item.isImage() ? imageView : videoContainer;
+            target.setScaleX(extraScale);
+            target.setScaleY(extraScale);
+            target.setTranslationX(extraTx);
+            target.setTranslationY(extraTy);
         }
 
         @Override
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
-            updateTextureMatrix();
-        }
-
-        private void updateTextureMatrix() {
-            if (textureView == null || videoWidth <= 0 || videoHeight <= 0) {
-                return;
-            }
-            final float viewW = getWidth();
-            final float viewH = getHeight();
-            if (viewW <= 0 || viewH <= 0) {
-                return;
-            }
-            final float baseScale = Math.min(viewW / videoWidth, viewH / videoHeight);
-            final float scale = baseScale * extraScale;
-            final float dx = (viewW - videoWidth * scale) / 2f + extraTx;
-            final float dy = (viewH - videoHeight * scale) / 2f + extraTy;
-            final Matrix matrix = new Matrix();
-            matrix.setScale(scale, scale);
-            matrix.postTranslate(dx, dy);
-            textureView.setTransform(matrix);
+            clampAndApply();
         }
     }
 }

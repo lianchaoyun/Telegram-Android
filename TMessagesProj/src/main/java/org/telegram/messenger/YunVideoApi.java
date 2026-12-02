@@ -21,8 +21,6 @@ import java.util.ArrayList;
  */
 public final class YunVideoApi {
 
-    public static final String BASE_URL = "http://192.168.8.101";
-
     public static class Item {
         public long id;
         public String url = "";
@@ -92,7 +90,7 @@ public final class YunVideoApi {
         if (path.startsWith("http://") || path.startsWith("https://")) {
             return path;
         }
-        return BASE_URL + path;
+        return YunPrefs.getVideoBaseUrl() + path;
     }
 
     public static void fetch(int seed, int page, int size, String interest, Callback callback) {
@@ -106,7 +104,7 @@ public final class YunVideoApi {
             boolean error = false;
             HttpURLConnection connection = null;
             try {
-                StringBuilder url = new StringBuilder(BASE_URL)
+                StringBuilder url = new StringBuilder(YunPrefs.getVideoBaseUrl())
                         .append("/api/yunhub/media?formats=video&formats=image")
                         .append("&size=").append(requestSize)
                         .append("&page=").append(requestPage)

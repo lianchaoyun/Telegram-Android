@@ -2,6 +2,7 @@ package org.telegram.ui;
 
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -20,9 +21,11 @@ import org.telegram.messenger.YunPrefs;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.CustomServerConfig;
+import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.Switch;
 
@@ -34,6 +37,7 @@ public class CustomPreferencesActivity extends BaseFragment {
 
     private LinearLayout serverValueView;
     private LinearLayout tabsCard;
+    private LinearLayout videoBaseRow;
 
     @Override
     public View createView(Context context) {
@@ -115,6 +119,8 @@ public class CustomPreferencesActivity extends BaseFragment {
         addClickableRow(context, connectCard, "应用图标与名称", "切换桌面名称与图标", v -> {
             presentFragment(new IconNameActivity());
         });
+        videoBaseRow = addClickableRow(context, connectCard, "视频接口地址", "短视频与图片的服务器地址", v -> showVideoBaseUrlDialog());
+        updateVideoBaseRow();
         root.addView(connectCard, cardParams(12));
 
         tabsCard = createCard(context);
@@ -250,6 +256,53 @@ public class CustomPreferencesActivity extends BaseFragment {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         addDivider(context, card);
         return row;
+    }
+
+    private void updateVideoBaseRow() {
+        if (videoBaseRow != null && videoBaseRow.getChildCount() > 1) {
+            final View value = videoBaseRow.getChildAt(1);
+            if (value instanceof TextView) {
+                ((TextView) value).setText(YunPrefs.getVideoBaseUrl());
+            }
+        }
+    }
+
+    private void showVideoBaseUrlDialog() {
+        if (getParentActivity() == null) {
+            return;
+        }
+        final EditTextBoldCursor editText = new EditTextBoldCursor(getParentActivity());
+        editText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        editText.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        editText.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));
+        editText.setBackgroundDrawable(Theme.createEditTextDrawable(getParentActivity(), true));
+        editText.setText(YunPrefs.getVideoBaseUrl());
+        editText.setHint(YunPrefs.VIDEO_BASE_URL_DEFAULT);
+        editText.setSelection(editText.getText().length());
+
+        final LinearLayout wrapper = new LinearLayout(getParentActivity());
+        wrapper.setOrientation(LinearLayout.VERTICAL);
+        wrapper.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(8), AndroidUtilities.dp(24), 0);
+        wrapper.addView(editText, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        new AlertDialog.Builder(getParentActivity())
+                .setTitle("视频接口地址")
+                .setView(wrapper)
+                .setPositiveButton("保存", (dialog, which) -> {
+                    String value = editText.getText().toString().trim();
+                    while (value.endsWith("/")) {
+                        value = value.substring(0, value.length() - 1);
+                    }
+                    if (TextUtils.isEmpty(value) || (!value.startsWith("http://") && !value.startsWith("https://"))) {
+                        Toast.makeText(getParentActivity(), "请输入 http:// 或 https:// 开头的地址", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    YunPrefs.setVideoBaseUrl(value);
+                    updateVideoBaseRow();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     private void addInfoRow(Context context, LinearLayout card, String label, String value, boolean divider) {

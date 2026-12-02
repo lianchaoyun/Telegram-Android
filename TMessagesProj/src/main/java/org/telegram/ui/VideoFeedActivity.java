@@ -4,7 +4,10 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.PorterDuff;
+import android.graphics.drawable.ClipDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -18,7 +21,9 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -35,11 +40,11 @@ import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.BaseFragment;
-import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.VideoPlayer;
 
 import java.util.ArrayList;
+import java.util.Locale;
 
 /**
  * 短视频信息流：竖向整屏切换，视频自动播放、图片直接展示。
@@ -52,6 +57,8 @@ public class VideoFeedActivity extends BaseFragment {
     private static final int MENU_BROWSER = 3;
     private static final int MENU_COPY = 4;
 
+    private static final int SEEK_MAX = 1000;
+
     private final boolean hasMainTabs;
     private final boolean pushed;
     private final boolean orderedMode;
@@ -62,6 +69,9 @@ public class VideoFeedActivity extends BaseFragment {
     private int nextPage;
     private boolean loading;
     private boolean ended;
+
+    /** 全局静音状态，切换页面保持一致。 */
+    private boolean muted;
 
     private final ArrayList<YunVideoApi.Item> items = new ArrayList<>();
 
@@ -287,6 +297,7 @@ public class VideoFeedActivity extends BaseFragment {
         }
         presentFragment(new VideoPickerActivity(args));
     }
+
     private void updateEmptyView(boolean error) {
         if (emptyView == null) {
             return;
@@ -389,26 +400,59 @@ public class VideoFeedActivity extends BaseFragment {
         }
     }
 
-    /** 单页：封面 + 视频/图片 + 底部信息 + 菜单，按下不拦截滑动。 */
+    /**
+     * 单页完整播放器：封面 + 视频 + 控制层（播放/暂停、进度条、时间、静音、缓冲、错误重试），
+     * 支持双击缩放与放大后拖动，未放大时不拦截竖向翻页。
+     */
     private class VideoPageView extends FrameLayout {
 
         private final ImageView coverView;
         private final TextureView textureView;
-        private final ProgressBar progressView;
-        private final TextView errorView;
+        private final View bottomScrim;
+        private final FrameLayout controlsView;
+        private final ImageView playButton;
         private final TextView titleView;
         private final TextView subtitleView;
+        private final LinearLayout seekRow;
+        private final TextView positionView;
+        private final TextView durationView;
+        private final SeekBar seekBar;
+        private final ImageView muteButton;
+        private final ProgressBar bufferView;
+        private final LinearLayout errorContainer;
+        private final TextView errorView;
 
         private YunVideoApi.Item item;
         private VideoPlayer player;
         private boolean active;
+        private boolean controlsVisible = true;
+        private boolean seeking;
+        private boolean firstFrameRendered;
+        private boolean isVideoPage;
         private int videoWidth, videoHeight;
-
-        private final ScaleGestureDetector scaleDetector;
-        private final GestureDetector gestureDetector;
         private float extraScale = 1f;
         private float extraTx, extraTy;
         private float lastTouchX, lastTouchY;
+
+        private final ScaleGestureDetector scaleDetector;
+        private final GestureDetector gestureDetector;
+
+        private final Runnable hideControlsRunnable = () -> {
+            if (active && player != null && player.isPlaying()) {
+                hideControls(true);
+            }
+        };
+
+        private final Runnable progressRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!active || player == null) {
+                    return;
+                }
+                updateProgress();
+                postDelayed(this, 500);
+            }
+        };
 
         VideoPageView(Context context) {
             super(context);
@@ -424,12 +468,46 @@ public class VideoFeedActivity extends BaseFragment {
             addView(textureView, LayoutHelper.createFrame(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
-            final View scrim = new View(context);
-            scrim.setBackground(new GradientDrawable(
+            if (pushed) {
+                final View topScrim = new View(context);
+                topScrim.setBackground(new GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        new int[]{0x99000000, 0x00000000}));
+                addView(topScrim, LayoutHelper.createFrame(
+                        LayoutHelper.MATCH_PARENT, 96, Gravity.TOP));
+            }
+
+            bottomScrim = new View(context);
+            bottomScrim.setBackground(new GradientDrawable(
                     GradientDrawable.Orientation.BOTTOM_TOP,
-                    new int[]{0xD9000000, 0x00000000}));
-            addView(scrim, LayoutHelper.createFrame(
-                    LayoutHelper.MATCH_PARENT, 180, Gravity.BOTTOM));
+                    new int[]{0xE6000000, 0x00000000}));
+            addView(bottomScrim, LayoutHelper.createFrame(
+                    LayoutHelper.MATCH_PARENT, 240, Gravity.BOTTOM));
+
+            controlsView = new FrameLayout(context);
+            addView(controlsView, LayoutHelper.createFrame(
+                    LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+
+            playButton = new ImageView(context);
+            playButton.setScaleType(ImageView.ScaleType.CENTER);
+            playButton.setImageResource(R.drawable.ic_action_pause);
+            final GradientDrawable playBackground = new GradientDrawable();
+            playBackground.setShape(GradientDrawable.OVAL);
+            playBackground.setColor(0x59000000);
+            playButton.setBackground(playBackground);
+            playButton.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(16),
+                    AndroidUtilities.dp(16), AndroidUtilities.dp(16));
+            playButton.setOnClickListener(v -> togglePlayback());
+            controlsView.addView(playButton, LayoutHelper.createFrame(72, 72, Gravity.CENTER));
+
+            final LinearLayout bottomBar = new LinearLayout(context);
+            bottomBar.setOrientation(LinearLayout.VERTICAL);
+            final int bottomPadding = hasMainTabs && !pushed
+                    ? AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS + 4)
+                    : AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(8);
+            bottomBar.setPadding(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(8), bottomPadding);
+            controlsView.addView(bottomBar, LayoutHelper.createFrame(
+                    LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM));
 
             titleView = new TextView(context);
             titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
@@ -437,36 +515,149 @@ public class VideoFeedActivity extends BaseFragment {
             titleView.setTypeface(AndroidUtilities.bold());
             titleView.setMaxLines(2);
             titleView.setEllipsize(TextUtils.TruncateAt.END);
-            addView(titleView, LayoutHelper.createFrame(
-                    LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
-                    Gravity.LEFT | Gravity.BOTTOM, 16, 0, 72, bottomInfoMarginDp() + 22));
+            titleView.setShadowLayer(AndroidUtilities.dp(2), 0, AndroidUtilities.dp(1), 0x99000000);
+            final LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            titleParams.bottomMargin = AndroidUtilities.dp(2);
+            bottomBar.addView(titleView, titleParams);
 
             subtitleView = new TextView(context);
             subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             subtitleView.setTextColor(0xCCFFFFFF);
             subtitleView.setSingleLine(true);
-            addView(subtitleView, LayoutHelper.createFrame(
-                    LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
-                    Gravity.LEFT | Gravity.BOTTOM, 16, 0, 72, bottomInfoMarginDp()));
+            subtitleView.setEllipsize(TextUtils.TruncateAt.END);
+            final LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            subtitleParams.bottomMargin = AndroidUtilities.dp(4);
+            bottomBar.addView(subtitleView, subtitleParams);
 
-            progressView = new ProgressBar(context);
-            progressView.getIndeterminateDrawable().setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
-            progressView.setVisibility(View.GONE);
-            addView(progressView, LayoutHelper.createFrame(
+            seekRow = new LinearLayout(context);
+            seekRow.setOrientation(LinearLayout.HORIZONTAL);
+            seekRow.setGravity(Gravity.CENTER_VERTICAL);
+            bottomBar.addView(seekRow, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(40)));
+
+            positionView = new TextView(context);
+            positionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            positionView.setTextColor(Color.WHITE);
+            positionView.setGravity(Gravity.CENTER);
+            positionView.setMinWidth(AndroidUtilities.dp(36));
+            positionView.setText("0:00");
+            seekRow.addView(positionView, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            seekBar = new SeekBar(context);
+            seekBar.setMax(SEEK_MAX);
+            seekBar.setProgressDrawable(createSeekBarDrawable());
+            final GradientDrawable thumb = new GradientDrawable();
+            thumb.setShape(GradientDrawable.OVAL);
+            thumb.setColor(Color.WHITE);
+            thumb.setSize(AndroidUtilities.dp(12), AndroidUtilities.dp(12));
+            seekBar.setThumb(thumb);
+            seekBar.setThumbOffset(0);
+            seekBar.setSplitTrack(false);
+            seekBar.setPadding(0, 0, 0, 0);
+            final LinearLayout.LayoutParams seekParams = new LinearLayout.LayoutParams(0, AndroidUtilities.dp(30), 1f);
+            seekParams.leftMargin = AndroidUtilities.dp(6);
+            seekParams.rightMargin = AndroidUtilities.dp(6);
+            seekRow.addView(seekBar, seekParams);
+            seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                    if (fromUser && player != null) {
+                        final long duration = player.getDuration();
+                        if (duration > 0) {
+                            positionView.setText(formatTime(duration * progress / SEEK_MAX));
+                        }
+                    }
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar bar) {
+                    seeking = true;
+                    removeCallbacks(hideControlsRunnable);
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar bar) {
+                    seeking = false;
+                    if (player != null) {
+                        final long duration = player.getDuration();
+                        if (duration > 0) {
+                            player.seekTo(duration * bar.getProgress() / SEEK_MAX);
+                        }
+                    }
+                    updateProgress();
+                    scheduleHideControls();
+                }
+            });
+
+            durationView = new TextView(context);
+            durationView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            durationView.setTextColor(0xCCFFFFFF);
+            durationView.setGravity(Gravity.CENTER);
+            durationView.setMinWidth(AndroidUtilities.dp(36));
+            durationView.setText("0:00");
+            seekRow.addView(durationView, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            muteButton = new ImageView(context);
+            muteButton.setScaleType(ImageView.ScaleType.CENTER);
+            muteButton.setImageResource(R.drawable.outline_profile_mute_24);
+            muteButton.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(7),
+                    AndroidUtilities.dp(7), AndroidUtilities.dp(7));
+            muteButton.setOnClickListener(v -> toggleMute());
+            seekRow.addView(muteButton, new LinearLayout.LayoutParams(
+                    AndroidUtilities.dp(38), AndroidUtilities.dp(38)));
+
+            bufferView = new ProgressBar(context);
+            bufferView.getIndeterminateDrawable().setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+            bufferView.setVisibility(View.GONE);
+            addView(bufferView, LayoutHelper.createFrame(
+                    LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+
+            errorContainer = new LinearLayout(context);
+            errorContainer.setOrientation(LinearLayout.VERTICAL);
+            errorContainer.setGravity(Gravity.CENTER);
+            errorContainer.setVisibility(View.GONE);
+            addView(errorContainer, LayoutHelper.createFrame(
                     LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
 
             errorView = new TextView(context);
             errorView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
             errorView.setTextColor(Color.WHITE);
             errorView.setGravity(Gravity.CENTER);
-            errorView.setVisibility(View.GONE);
-            addView(errorView, LayoutHelper.createFrame(
-                    LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+            errorContainer.addView(errorView, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            final TextView retryView = new TextView(context);
+            retryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            retryView.setTextColor(Color.WHITE);
+            retryView.setTypeface(AndroidUtilities.bold());
+            retryView.setText("重试");
+            final GradientDrawable retryBackground = new GradientDrawable();
+            retryBackground.setCornerRadius(AndroidUtilities.dp(16));
+            retryBackground.setColor(0x33FFFFFF);
+            retryView.setBackground(retryBackground);
+            retryView.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(8),
+                    AndroidUtilities.dp(20), AndroidUtilities.dp(8));
+            final LinearLayout.LayoutParams retryParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            retryParams.topMargin = AndroidUtilities.dp(14);
+            errorContainer.addView(retryView, retryParams);
+            errorContainer.setOnClickListener(v -> retryPlayback());
 
             gestureDetector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
                 @Override
                 public boolean onSingleTapConfirmed(MotionEvent e) {
-                    togglePlayback();
+                    if (!isVideoPage) {
+                        return false;
+                    }
+                    if (controlsVisible) {
+                        hideControls(true);
+                    } else {
+                        showControls();
+                    }
                     return true;
                 }
 
@@ -487,6 +678,12 @@ public class VideoFeedActivity extends BaseFragment {
             });
             scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override
+                public boolean onScaleBegin(ScaleGestureDetector detector) {
+                    requestParentDisallowIntercept(true);
+                    return true;
+                }
+
+                @Override
                 public boolean onScale(ScaleGestureDetector detector) {
                     final float newScale = Math.max(1f, Math.min(4f, extraScale * detector.getScaleFactor()));
                     final float factor = newScale / extraScale;
@@ -502,12 +699,15 @@ public class VideoFeedActivity extends BaseFragment {
                 }
             });
             setOnTouchListener((v, event) -> {
-                scaleDetector.onTouchEvent(event);
-                gestureDetector.onTouchEvent(event);
                 final int action = event.getActionMasked();
                 if (action == MotionEvent.ACTION_DOWN) {
                     lastTouchX = event.getX();
                     lastTouchY = event.getY();
+                    if (extraScale > 1.01f) {
+                        requestParentDisallowIntercept(true);
+                    }
+                } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+                    requestParentDisallowIntercept(true);
                 } else if (action == MotionEvent.ACTION_MOVE) {
                     if (extraScale > 1.01f && !scaleDetector.isInProgress()) {
                         extraTx += event.getX() - lastTouchX;
@@ -516,54 +716,127 @@ public class VideoFeedActivity extends BaseFragment {
                     }
                     lastTouchX = event.getX();
                     lastTouchY = event.getY();
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    if (extraScale <= 1.01f) {
+                        requestParentDisallowIntercept(false);
+                    }
                 }
+                scaleDetector.onTouchEvent(event);
+                gestureDetector.onTouchEvent(event);
                 return scaleDetector.isInProgress() || extraScale > 1.01f;
             });
         }
 
-        /** LayoutHelper 的边距单位是 dp，这里不能用 px。 */
-        private float bottomInfoMarginDp() {
-            if (pushed) {
-                return AndroidUtilities.navigationBarHeight / AndroidUtilities.density + 16;
+        private void requestParentDisallowIntercept(boolean disallow) {
+            final ViewGroup parent = (ViewGroup) getParent();
+            if (parent != null) {
+                parent.requestDisallowInterceptTouchEvent(disallow);
             }
-            return hasMainTabs ? DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS + 12 : 16;
+        }
+
+        private Drawable createSeekBarDrawable() {
+            final GradientDrawable background = new GradientDrawable();
+            background.setColor(0x33FFFFFF);
+            background.setCornerRadius(AndroidUtilities.dp(2));
+            final GradientDrawable secondary = new GradientDrawable();
+            secondary.setColor(0x59FFFFFF);
+            secondary.setCornerRadius(AndroidUtilities.dp(2));
+            final GradientDrawable progress = new GradientDrawable();
+            progress.setColor(Color.WHITE);
+            progress.setCornerRadius(AndroidUtilities.dp(2));
+            final LayerDrawable layers = new LayerDrawable(new Drawable[]{
+                    background,
+                    new ClipDrawable(secondary, Gravity.LEFT, ClipDrawable.HORIZONTAL),
+                    new ClipDrawable(progress, Gravity.LEFT, ClipDrawable.HORIZONTAL)
+            });
+            layers.setLayerHeight(0, AndroidUtilities.dp(3));
+            layers.setLayerGravity(0, Gravity.CENTER_VERTICAL);
+            layers.setLayerHeight(1, AndroidUtilities.dp(3));
+            layers.setLayerGravity(1, Gravity.CENTER_VERTICAL);
+            layers.setLayerHeight(2, AndroidUtilities.dp(3));
+            layers.setLayerGravity(2, Gravity.CENTER_VERTICAL);
+            return layers;
+        }
+
+        private String formatTime(long ms) {
+            if (ms < 0) {
+                ms = 0;
+            }
+            final long totalSeconds = ms / 1000;
+            return String.format(Locale.US, "%d:%02d", totalSeconds / 60, totalSeconds % 60);
         }
 
         void bind(YunVideoApi.Item item) {
             release();
             this.item = item;
             active = false;
+            firstFrameRendered = false;
+            videoWidth = 0;
+            videoHeight = 0;
             extraScale = 1f;
             extraTx = 0f;
             extraTy = 0f;
-            coverView.setScaleX(1f);
-            coverView.setScaleY(1f);
-            coverView.setTranslationX(0f);
-            coverView.setTranslationY(0f);
-            errorView.setVisibility(View.GONE);
-            progressView.setVisibility(View.GONE);
+            seeking = false;
+            isVideoPage = item.isVideo() && item.isSupportedVideo();
+            applyTransform();
+
+            errorContainer.setVisibility(View.GONE);
+            bufferView.setVisibility(View.GONE);
             coverView.setVisibility(View.VISIBLE);
-            textureView.setVisibility(item.isVideo() && item.isSupportedVideo() ? View.VISIBLE : View.GONE);
+            textureView.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
+            bottomScrim.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
+            playButton.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
+            seekRow.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
+
+            seekBar.setProgress(0);
+            seekBar.setSecondaryProgress(0);
+            positionView.setText("0:00");
+            durationView.setText("0:00");
+
             titleView.setText(item.title);
             subtitleView.setText(TextUtils.isEmpty(item.group) ? "" : item.group);
             coverView.setScaleType(item.isImage() ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
             YunVideoApi.loadImage(item.coverFull(), coverView);
 
-            if (item.isVideo() && item.isSupportedVideo()) {
+            updateMuteIcon();
+            controlsVisible = true;
+            controlsView.setAlpha(1f);
+            controlsView.setVisibility(View.VISIBLE);
+            bottomScrim.setAlpha(1f);
+            updatePlayButton();
+
+            if (isVideoPage) {
                 prepareVideo();
             }
         }
 
         private void prepareVideo() {
+            if (item == null || !isVideoPage) {
+                return;
+            }
+            release();
+            errorContainer.setVisibility(View.GONE);
+            bufferView.setVisibility(firstFrameRendered ? View.GONE : View.VISIBLE);
             try {
                 player = new VideoPlayer(false, false);
                 player.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
                     @Override
                     public void onStateChanged(boolean playWhenReady, int playbackState) {
-                        if (playbackState == 3 || playbackState == 4) {
-                            progressView.setVisibility(View.GONE);
-                        } else if (playbackState == 2 && active) {
-                            progressView.setVisibility(View.VISIBLE);
+                        if (player == null) {
+                            return;
+                        }
+                        if (playbackState == 2) {
+                            if (!firstFrameRendered) {
+                                bufferView.setVisibility(View.VISIBLE);
+                            }
+                        } else if (playbackState == 3 || playbackState == 4) {
+                            bufferView.setVisibility(View.GONE);
+                        }
+                        updatePlayButton();
+                        if (playbackState == 3) {
+                            if (controlsVisible) {
+                                scheduleHideControls();
+                            }
                         }
                     }
 
@@ -581,37 +854,158 @@ public class VideoFeedActivity extends BaseFragment {
 
                     @Override
                     public void onRenderedFirstFrame() {
+                        firstFrameRendered = true;
                         textureView.setVisibility(View.VISIBLE);
                         coverView.setVisibility(View.GONE);
-                        progressView.setVisibility(View.GONE);
+                        bufferView.setVisibility(View.GONE);
                     }
                 });
                 player.setTextureView(textureView);
                 player.setLooping(true);
+                player.setMute(muted);
                 player.preparePlayer(Uri.parse(item.playbackUrl()), "other");
                 if (active) {
                     player.play();
+                    startProgressUpdates();
                 } else {
                     player.pause();
                 }
             } catch (Throwable e) {
-                showPlaybackError();
+                showPlaybackError(null);
             }
         }
 
-        private void showPlaybackError() {
-            showPlaybackError(null);
+        private void retryPlayback() {
+            errorContainer.setVisibility(View.GONE);
+            seekBar.setProgress(0);
+            seekBar.setSecondaryProgress(0);
+            positionView.setText("0:00");
+            durationView.setText("0:00");
+            showControls();
+            prepareVideo();
         }
 
         private void showPlaybackError(Exception e) {
-            if (progressView != null) {
-                progressView.setVisibility(View.GONE);
+            bufferView.setVisibility(View.GONE);
+            hideControls(false);
+            playButton.setVisibility(View.GONE);
+            final String detail = e == null ? "" : " (" + e.getClass().getSimpleName() + ")";
+            errorView.setText("无法播放" + detail);
+            errorContainer.setVisibility(View.VISIBLE);
+        }
+
+        private void togglePlayback() {
+            if (player == null) {
+                return;
             }
-            if (errorView != null) {
-                final String detail = e == null ? "" : " (" + e.getClass().getSimpleName() + ")";
-                errorView.setText("无法播放" + detail + " · 点击用浏览器打开");
-                errorView.setVisibility(View.VISIBLE);
+            if (player.getPlayWhenReady()) {
+                player.pause();
+                removeCallbacks(hideControlsRunnable);
+                updatePlayButton();
+            } else {
+                player.play();
+                updatePlayButton();
+                scheduleHideControls();
             }
+        }
+
+        private void toggleMute() {
+            muted = !muted;
+            if (player != null) {
+                player.setMute(muted);
+            }
+            updateMuteIcon();
+        }
+
+        private void updateMuteIcon() {
+            muteButton.setImageResource(muted
+                    ? R.drawable.outline_profile_unmute_24
+                    : R.drawable.outline_profile_mute_24);
+        }
+
+        private void updatePlayButton() {
+            if (playButton == null) {
+                return;
+            }
+            final boolean playing = player != null && player.getPlayWhenReady();
+            playButton.setImageResource(playing ? R.drawable.ic_action_pause : R.drawable.ic_action_play);
+        }
+
+        private void showControls() {
+            controlsVisible = true;
+            if (isVideoPage) {
+                playButton.setVisibility(errorContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+            }
+            controlsView.setVisibility(View.VISIBLE);
+            controlsView.animate().cancel();
+            controlsView.animate().alpha(1f).setDuration(180).start();
+            bottomScrim.animate().cancel();
+            bottomScrim.setAlpha(0f);
+            if (isVideoPage) {
+                bottomScrim.setVisibility(View.VISIBLE);
+                bottomScrim.animate().alpha(1f).setDuration(180).start();
+            }
+            updatePlayButton();
+            scheduleHideControls();
+        }
+
+        private void hideControls(boolean animated) {
+            controlsVisible = false;
+            removeCallbacks(hideControlsRunnable);
+            controlsView.animate().cancel();
+            if (animated) {
+                controlsView.animate().alpha(0f).setDuration(180).withEndAction(() -> {
+                    if (!controlsVisible) {
+                        controlsView.setVisibility(View.GONE);
+                    }
+                }).start();
+                bottomScrim.animate().cancel();
+                bottomScrim.animate().alpha(0f).setDuration(180).withEndAction(() -> {
+                    if (!controlsVisible && isVideoPage) {
+                        bottomScrim.setVisibility(View.GONE);
+                    }
+                }).start();
+            } else {
+                controlsView.setAlpha(0f);
+                controlsView.setVisibility(View.GONE);
+                bottomScrim.setAlpha(0f);
+                if (isVideoPage) {
+                    bottomScrim.setVisibility(View.GONE);
+                }
+            }
+        }
+
+        private void scheduleHideControls() {
+            removeCallbacks(hideControlsRunnable);
+            if (active && controlsVisible && player != null && player.isPlaying()) {
+                postDelayed(hideControlsRunnable, 3500);
+            }
+        }
+
+        private void startProgressUpdates() {
+            removeCallbacks(progressRunnable);
+            updateProgress();
+            postDelayed(progressRunnable, 500);
+        }
+
+        private void stopProgressUpdates() {
+            removeCallbacks(progressRunnable);
+        }
+
+        private void updateProgress() {
+            if (player == null) {
+                return;
+            }
+            final long duration = player.getDuration();
+            final long position = Math.max(0, player.getCurrentPosition());
+            if (!seeking) {
+                if (duration > 0) {
+                    seekBar.setProgress((int) Math.min(SEEK_MAX, position * SEEK_MAX / duration));
+                    durationView.setText(formatTime(duration));
+                }
+                positionView.setText(formatTime(position));
+            }
+            seekBar.setSecondaryProgress(Math.max(0, Math.min(100, player.getBufferedPercentage())) * SEEK_MAX / 100);
         }
 
         void setActive(boolean value) {
@@ -619,29 +1013,26 @@ public class VideoFeedActivity extends BaseFragment {
                 return;
             }
             active = value;
-            if (player != null) {
-                if (value) {
-                    player.play();
-                } else {
-                    player.pause();
-                }
+            if (player == null) {
+                return;
+            }
+            if (value) {
+                player.play();
+                showControls();
+                startProgressUpdates();
+            } else {
+                player.pause();
+                stopProgressUpdates();
+                hideControls(false);
             }
         }
 
         void release() {
+            removeCallbacks(progressRunnable);
+            removeCallbacks(hideControlsRunnable);
             if (player != null) {
                 player.releasePlayer(false);
                 player = null;
-            }
-        }
-
-        private void togglePlayback() {
-            if (player != null) {
-                if (player.isPlaying()) {
-                    player.pause();
-                } else {
-                    player.play();
-                }
             }
         }
 
@@ -656,7 +1047,11 @@ public class VideoFeedActivity extends BaseFragment {
                 extraTx = Math.max(-maxX, Math.min(maxX, extraTx));
                 extraTy = Math.max(-maxY, Math.min(maxY, extraTy));
             }
-            if (item != null && item.isVideo()) {
+            applyTransform();
+        }
+
+        private void applyTransform() {
+            if (item != null && isVideoPage) {
                 updateTextureMatrix();
             }
             coverView.setScaleX(extraScale);

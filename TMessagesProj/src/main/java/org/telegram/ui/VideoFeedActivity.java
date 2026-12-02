@@ -407,7 +407,7 @@ public class VideoFeedActivity extends BaseFragment {
                     LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
             textureView = new TextureView(context);
-            textureView.setVisibility(View.INVISIBLE);
+            textureView.setOpaque(false);
             addView(textureView, LayoutHelper.createFrame(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
@@ -426,7 +426,7 @@ public class VideoFeedActivity extends BaseFragment {
             titleView.setEllipsize(TextUtils.TruncateAt.END);
             addView(titleView, LayoutHelper.createFrame(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
-                    Gravity.LEFT | Gravity.BOTTOM, 16, 0, 72, bottomInfoMargin() + 22));
+                    Gravity.LEFT | Gravity.BOTTOM, 16, 0, 72, bottomInfoMarginDp() + 22));
 
             subtitleView = new TextView(context);
             subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
@@ -434,7 +434,7 @@ public class VideoFeedActivity extends BaseFragment {
             subtitleView.setSingleLine(true);
             addView(subtitleView, LayoutHelper.createFrame(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
-                    Gravity.LEFT | Gravity.BOTTOM, 16, 0, 72, bottomInfoMargin()));
+                    Gravity.LEFT | Gravity.BOTTOM, 16, 0, 72, bottomInfoMarginDp()));
 
             progressView = new ProgressBar(context);
             progressView.getIndeterminateDrawable().setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
@@ -453,11 +453,12 @@ public class VideoFeedActivity extends BaseFragment {
             setOnClickListener(v -> togglePlayback());
         }
 
-        private int bottomInfoMargin() {
+        /** LayoutHelper 的边距单位是 dp，这里不能用 px。 */
+        private float bottomInfoMarginDp() {
             if (pushed) {
-                return AndroidUtilities.navigationBarHeight + AndroidUtilities.dp(16);
+                return AndroidUtilities.navigationBarHeight / AndroidUtilities.density + 16;
             }
-            return hasMainTabs ? AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS + 12) : AndroidUtilities.dp(16);
+            return hasMainTabs ? DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS + 12 : 16;
         }
 
         void bind(YunVideoApi.Item item) {
@@ -465,8 +466,9 @@ public class VideoFeedActivity extends BaseFragment {
             this.item = item;
             active = false;
             errorView.setVisibility(View.GONE);
-            textureView.setVisibility(View.INVISIBLE);
             progressView.setVisibility(View.GONE);
+            coverView.setVisibility(View.VISIBLE);
+            textureView.setVisibility(item.isVideo() && item.isSupportedVideo() ? View.VISIBLE : View.GONE);
             titleView.setText(item.title);
             subtitleView.setText(TextUtils.isEmpty(item.group) ? "" : item.group);
             coverView.setScaleType(item.isImage() ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER_CROP);
@@ -505,6 +507,7 @@ public class VideoFeedActivity extends BaseFragment {
                     @Override
                     public void onRenderedFirstFrame() {
                         textureView.setVisibility(View.VISIBLE);
+                        coverView.setVisibility(View.GONE);
                         progressView.setVisibility(View.GONE);
                     }
                 });

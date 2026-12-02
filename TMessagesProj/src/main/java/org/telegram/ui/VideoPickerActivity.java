@@ -61,7 +61,7 @@ public class VideoPickerActivity extends BaseFragment {
     public View createView(Context context) {
         actionBar.setAllowOverlayTitle(false);
         actionBar.setOccupyStatusBar(true);
-        actionBar.setBackgroundColor(Color.TRANSPARENT);
+        actionBar.setBackgroundColor(Color.BLACK);
         actionBar.setTitleColor(Color.WHITE);
         actionBar.setItemsColor(Color.WHITE, false);
         actionBar.setTitle("列表");

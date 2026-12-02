@@ -1,12 +1,11 @@
 package org.telegram.ui;
 
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
-import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -22,10 +21,10 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.SeekBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.PagerSnapHelper;
 import androidx.recyclerview.widget.RecyclerView;
@@ -39,8 +38,12 @@ import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.Components.CombinedDrawable;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.ActionBar.SimpleTextView;
+import org.telegram.ui.Components.PlayPauseDrawable;
 import org.telegram.ui.Components.VideoPlayer;
+import org.telegram.ui.Components.VideoPlayerSeekBar;
 
 import java.util.ArrayList;
 import java.util.Locale;
@@ -55,8 +58,6 @@ public class VideoFeedActivity extends BaseFragment {
     private static final int MENU_REFRESH = 2;
     private static final int MENU_BROWSER = 3;
     private static final int MENU_COPY = 4;
-
-    private static final int SEEK_MAX = 1000;
 
     private final boolean hasMainTabs;
     private final boolean pushed;
@@ -411,15 +412,16 @@ public class VideoFeedActivity extends BaseFragment {
         private final TextureView textureView;
         private final View bottomScrim;
         private final FrameLayout controlsView;
-        private final ImageView playButton;
+        private final View centerButton;
+        private final PlayPauseDrawable playPauseDrawable;
         private final TextView titleView;
         private final TextView subtitleView;
-        private final LinearLayout seekRow;
-        private final TextView positionView;
-        private final TextView durationView;
-        private final SeekBar seekBar;
+        private final FrameLayout controlBar;
+        private final View seekbarView;
+        private final VideoPlayerSeekBar videoPlayerSeekBar;
+        private final SimpleTextView timeView;
         private final ImageView muteButton;
-        private final ProgressBar bufferView;
+        private final BufferingView bufferView;
         private final LinearLayout errorContainer;
         private final TextView errorView;
 
@@ -427,7 +429,6 @@ public class VideoFeedActivity extends BaseFragment {
         private VideoPlayer player;
         private boolean active;
         private boolean controlsVisible = true;
-        private boolean seeking;
         private boolean firstFrameRendered;
         private boolean isVideoPage;
         private float extraScale = 1f;
@@ -500,17 +501,22 @@ public class VideoFeedActivity extends BaseFragment {
             addView(controlsView, LayoutHelper.createFrame(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
-            playButton = new ImageView(context);
-            playButton.setScaleType(ImageView.ScaleType.CENTER);
-            playButton.setImageResource(R.drawable.ic_action_pause);
-            final GradientDrawable playBackground = new GradientDrawable();
-            playBackground.setShape(GradientDrawable.OVAL);
-            playBackground.setColor(0x59000000);
-            playButton.setBackground(playBackground);
-            playButton.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(16),
-                    AndroidUtilities.dp(16), AndroidUtilities.dp(16));
-            playButton.setOnClickListener(v -> togglePlayback());
-            controlsView.addView(playButton, LayoutHelper.createFrame(72, 72, Gravity.CENTER));
+            // 与内置播放器同款中央播放按钮：circle_big + PlayPauseDrawable（带播放/暂停切换动画）
+            playPauseDrawable = new PlayPauseDrawable(28);
+            playPauseDrawable.setDuration(200);
+            final Drawable circleDrawable = ContextCompat.getDrawable(context, R.drawable.circle_big).mutate();
+            final CombinedDrawable combinedDrawable = new CombinedDrawable(circleDrawable, playPauseDrawable);
+            centerButton = new View(context) {
+                @Override
+                protected void onDraw(Canvas canvas) {
+                    combinedDrawable.setBounds(0, 0, getWidth(), getHeight());
+                    combinedDrawable.draw(canvas);
+                }
+            };
+            combinedDrawable.setCallback(centerButton);
+            playPauseDrawable.setParent(centerButton);
+            centerButton.setOnClickListener(v -> togglePlayback());
+            controlsView.addView(centerButton, LayoutHelper.createFrame(64, 64, Gravity.CENTER));
 
             final LinearLayout bottomBar = new LinearLayout(context);
             bottomBar.setOrientation(LinearLayout.VERTICAL);
@@ -543,90 +549,85 @@ public class VideoFeedActivity extends BaseFragment {
             subtitleParams.bottomMargin = AndroidUtilities.dp(4);
             bottomBar.addView(subtitleView, subtitleParams);
 
-            seekRow = new LinearLayout(context);
-            seekRow.setOrientation(LinearLayout.HORIZONTAL);
-            seekRow.setGravity(Gravity.CENTER_VERTICAL);
-            bottomBar.addView(seekRow, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(40)));
-
-            positionView = new TextView(context);
-            positionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            positionView.setTextColor(Color.WHITE);
-            positionView.setGravity(Gravity.CENTER);
-            positionView.setMinWidth(AndroidUtilities.dp(36));
-            positionView.setText("0:00");
-            seekRow.addView(positionView, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-            seekBar = new SeekBar(context);
-            seekBar.setMax(SEEK_MAX);
-            seekBar.setProgressDrawable(createSeekBarDrawable());
-            final GradientDrawable thumb = new GradientDrawable();
-            thumb.setShape(GradientDrawable.OVAL);
-            thumb.setColor(Color.WHITE);
-            thumb.setSize(AndroidUtilities.dp(12), AndroidUtilities.dp(12));
-            seekBar.setThumb(thumb);
-            seekBar.setThumbOffset(0);
-            seekBar.setSplitTrack(false);
-            seekBar.setPadding(0, 0, 0, 0);
-            final LinearLayout.LayoutParams seekParams = new LinearLayout.LayoutParams(0, AndroidUtilities.dp(30), 1f);
-            seekParams.leftMargin = AndroidUtilities.dp(6);
-            seekParams.rightMargin = AndroidUtilities.dp(6);
-            seekRow.addView(seekBar, seekParams);
-            seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            // 与内置 VideoPlayerControlFrameLayout 一致：48dp 底部控制条，seekbar 全宽 + 右上时间
+            controlBar = new FrameLayout(context) {
                 @Override
-                public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                    if (fromUser && player != null) {
-                        final long duration = player.getDuration();
-                        if (duration > 0) {
-                            positionView.setText(formatTime(duration * progress / SEEK_MAX));
-                        }
+                public boolean onTouchEvent(MotionEvent event) {
+                    if (videoPlayerSeekBar.onTouch(event.getAction(), event.getX() - AndroidUtilities.dp(2), event.getY())) {
+                        requestDisallowInterceptTouchEvent(true);
+                        seekbarView.invalidate();
+                        return true;
                     }
+                    return true;
                 }
 
                 @Override
-                public void onStartTrackingTouch(SeekBar bar) {
-                    seeking = true;
-                    removeCallbacks(hideControlsRunnable);
+                protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                    final CharSequence text = timeView.getText();
+                    final int timeWidth = text == null ? 0
+                            : (int) Math.ceil(timeView.getPaint().measureText(text.toString()));
+                    videoPlayerSeekBar.setSize(getMeasuredWidth() - AndroidUtilities.dp(2 + 14) - timeWidth, getMeasuredHeight());
                 }
+            };
+            bottomBar.addView(controlBar, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, AndroidUtilities.dp(48)));
 
+            seekbarView = new View(context) {
                 @Override
-                public void onStopTrackingTouch(SeekBar bar) {
-                    seeking = false;
+                protected void onDraw(Canvas canvas) {
+                    videoPlayerSeekBar.draw(canvas, this);
+                }
+            };
+            controlBar.addView(seekbarView, LayoutHelper.createFrame(
+                    LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+
+            videoPlayerSeekBar = new VideoPlayerSeekBar(seekbarView);
+            videoPlayerSeekBar.setHorizontalPadding(AndroidUtilities.dp(2));
+            videoPlayerSeekBar.setColors(0x33FFFFFF, 0x33FFFFFF, Color.WHITE, Color.WHITE, Color.WHITE, 0x59FFFFFF);
+            videoPlayerSeekBar.setDelegate(new VideoPlayerSeekBar.SeekBarDelegate() {
+                @Override
+                public void onSeekBarDrag(float progress) {
                     if (player != null) {
                         final long duration = player.getDuration();
                         if (duration > 0) {
-                            player.seekTo(duration * bar.getProgress() / SEEK_MAX);
+                            player.seekTo((long) (duration * progress));
                         }
                     }
                     updateProgress();
                     scheduleHideControls();
                 }
+
+                @Override
+                public void onSeekBarContinuousDrag(float progress) {
+                    removeCallbacks(hideControlsRunnable);
+                    if (player != null) {
+                        final long duration = player.getDuration();
+                        if (duration > 0) {
+                            timeView.setText(formatTime((long) (duration * progress)) + " / " + formatTime(duration));
+                        }
+                    }
+                }
             });
 
-            durationView = new TextView(context);
-            durationView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            durationView.setTextColor(0xCCFFFFFF);
-            durationView.setGravity(Gravity.CENTER);
-            durationView.setMinWidth(AndroidUtilities.dp(36));
-            durationView.setText("0:00");
-            seekRow.addView(durationView, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            timeView = new SimpleTextView(context);
+            timeView.setTextColor(0xFFFFFFFF);
+            timeView.setGravity(Gravity.RIGHT | Gravity.TOP);
+            timeView.setTextSize(14);
+            timeView.setText("0:00 / 0:00");
+            controlBar.addView(timeView, LayoutHelper.createFrame(
+                    LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.RIGHT | Gravity.TOP, 0, 15, 12, 0));
 
             muteButton = new ImageView(context);
             muteButton.setScaleType(ImageView.ScaleType.CENTER);
             muteButton.setImageResource(R.drawable.outline_profile_mute_24);
-            muteButton.setPadding(AndroidUtilities.dp(7), AndroidUtilities.dp(7),
-                    AndroidUtilities.dp(7), AndroidUtilities.dp(7));
             muteButton.setOnClickListener(v -> toggleMute());
-            seekRow.addView(muteButton, new LinearLayout.LayoutParams(
-                    AndroidUtilities.dp(38), AndroidUtilities.dp(38)));
+            controlBar.addView(muteButton, LayoutHelper.createFrame(40, 40, Gravity.LEFT | Gravity.CENTER_VERTICAL, 8, 0, 0, 0));
 
-            bufferView = new ProgressBar(context);
-            bufferView.getIndeterminateDrawable().setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+            // 与内置播放器同款加载圈：circle_big 底 + load_big 旋转
+            bufferView = new BufferingView(context);
             bufferView.setVisibility(View.GONE);
-            addView(bufferView, LayoutHelper.createFrame(
-                    LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+            addView(bufferView, LayoutHelper.createFrame(64, 64, Gravity.CENTER));
 
             errorContainer = new LinearLayout(context);
             errorContainer.setOrientation(LinearLayout.VERTICAL);
@@ -746,30 +747,6 @@ public class VideoFeedActivity extends BaseFragment {
             }
         }
 
-        private Drawable createSeekBarDrawable() {
-            final GradientDrawable background = new GradientDrawable();
-            background.setColor(0x33FFFFFF);
-            background.setCornerRadius(AndroidUtilities.dp(2));
-            final GradientDrawable secondary = new GradientDrawable();
-            secondary.setColor(0x59FFFFFF);
-            secondary.setCornerRadius(AndroidUtilities.dp(2));
-            final GradientDrawable progress = new GradientDrawable();
-            progress.setColor(Color.WHITE);
-            progress.setCornerRadius(AndroidUtilities.dp(2));
-            final LayerDrawable layers = new LayerDrawable(new Drawable[]{
-                    background,
-                    new ClipDrawable(secondary, Gravity.LEFT, ClipDrawable.HORIZONTAL),
-                    new ClipDrawable(progress, Gravity.LEFT, ClipDrawable.HORIZONTAL)
-            });
-            layers.setLayerHeight(0, AndroidUtilities.dp(3));
-            layers.setLayerGravity(0, Gravity.CENTER_VERTICAL);
-            layers.setLayerHeight(1, AndroidUtilities.dp(3));
-            layers.setLayerGravity(1, Gravity.CENTER_VERTICAL);
-            layers.setLayerHeight(2, AndroidUtilities.dp(3));
-            layers.setLayerGravity(2, Gravity.CENTER_VERTICAL);
-            return layers;
-        }
-
         private String formatTime(long ms) {
             if (ms < 0) {
                 ms = 0;
@@ -789,7 +766,6 @@ public class VideoFeedActivity extends BaseFragment {
             extraScale = 1f;
             extraTx = 0f;
             extraTy = 0f;
-            seeking = false;
             isVideoPage = item.isVideo() && item.isSupportedVideo();
             final boolean isImagePage = item.isImage();
 
@@ -810,13 +786,13 @@ public class VideoFeedActivity extends BaseFragment {
             videoCoverView.setVisibility(View.VISIBLE);
             textureView.setVisibility(View.GONE);
             bottomScrim.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
-            playButton.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
-            seekRow.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
+            centerButton.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
+            controlBar.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
 
-            seekBar.setProgress(0);
-            seekBar.setSecondaryProgress(0);
-            positionView.setText("0:00");
-            durationView.setText("0:00");
+            videoPlayerSeekBar.setProgress(0f);
+            videoPlayerSeekBar.setBufferedProgress(0f);
+            seekbarView.invalidate();
+            timeView.setText("0:00 / 0:00");
 
             titleView.setText(item.title);
             subtitleView.setText(TextUtils.isEmpty(item.group) ? "" : item.group);
@@ -913,10 +889,10 @@ public class VideoFeedActivity extends BaseFragment {
 
         private void retryPlayback() {
             errorContainer.setVisibility(View.GONE);
-            seekBar.setProgress(0);
-            seekBar.setSecondaryProgress(0);
-            positionView.setText("0:00");
-            durationView.setText("0:00");
+            videoPlayerSeekBar.setProgress(0f);
+            videoPlayerSeekBar.setBufferedProgress(0f);
+            seekbarView.invalidate();
+            timeView.setText("0:00 / 0:00");
             showControls();
             prepareVideo();
         }
@@ -924,7 +900,7 @@ public class VideoFeedActivity extends BaseFragment {
         private void showPlaybackError(Exception e) {
             bufferView.setVisibility(View.GONE);
             hideControls(false);
-            playButton.setVisibility(View.GONE);
+            centerButton.setVisibility(View.GONE);
             final String detail = e == null ? "" : " (" + e.getClass().getSimpleName() + ")";
             errorView.setText("无法播放" + detail);
             errorContainer.setVisibility(View.VISIBLE);
@@ -960,17 +936,18 @@ public class VideoFeedActivity extends BaseFragment {
         }
 
         private void updatePlayButton() {
-            if (playButton == null) {
+            if (centerButton == null) {
                 return;
             }
             final boolean playing = player != null && player.getPlayWhenReady();
-            playButton.setImageResource(playing ? R.drawable.ic_action_pause : R.drawable.ic_action_play);
+            playPauseDrawable.setPause(playing, true);
+            centerButton.invalidate();
         }
 
         private void showControls() {
             controlsVisible = true;
             if (isVideoPage) {
-                playButton.setVisibility(errorContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                centerButton.setVisibility(errorContainer.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
             }
             controlsView.setVisibility(View.VISIBLE);
             controlsView.animate().cancel();
@@ -1032,16 +1009,24 @@ public class VideoFeedActivity extends BaseFragment {
             if (player == null) {
                 return;
             }
+            updateTimeText();
             final long duration = player.getDuration();
             final long position = Math.max(0, player.getCurrentPosition());
-            if (!seeking) {
-                if (duration > 0) {
-                    seekBar.setProgress((int) Math.min(SEEK_MAX, position * SEEK_MAX / duration));
-                    durationView.setText(formatTime(duration));
-                }
-                positionView.setText(formatTime(position));
+            if (duration > 0 && !videoPlayerSeekBar.isDragging()) {
+                videoPlayerSeekBar.setProgress(position / (float) duration);
             }
-            seekBar.setSecondaryProgress(Math.max(0, Math.min(100, player.getBufferedPercentage())) * SEEK_MAX / 100);
+            videoPlayerSeekBar.setBufferedProgress(Math.max(0, Math.min(100, player.getBufferedPercentage())) / 100f);
+            seekbarView.invalidate();
+        }
+
+        private void updateTimeText() {
+            if (player == null) {
+                timeView.setText("0:00 / 0:00");
+                return;
+            }
+            final long duration = player.getDuration();
+            final long position = Math.max(0, player.getCurrentPosition());
+            timeView.setText(formatTime(position) + " / " + formatTime(duration));
         }
 
         void setActive(boolean value) {
@@ -1102,6 +1087,43 @@ public class VideoFeedActivity extends BaseFragment {
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
             clampAndApply();
+        }
+
+        /** 与内置 PhotoViewer 同款缓冲圈：circle_big 底 + load_big 旋转。 */
+        private class BufferingView extends View {
+
+            private final Drawable circle;
+            private final Drawable load;
+            private long lastTime;
+            private float angle;
+
+            BufferingView(Context context) {
+                super(context);
+                circle = ContextCompat.getDrawable(context, R.drawable.circle_big);
+                load = ContextCompat.getDrawable(context, R.drawable.load_big);
+                lastTime = System.currentTimeMillis();
+            }
+
+            @Override
+            protected void onDraw(Canvas canvas) {
+                final long now = System.currentTimeMillis();
+                angle += (now - lastTime) * 360f / 3000f;
+                lastTime = now;
+                final int w = getWidth();
+                final int h = getHeight();
+                circle.setBounds(0, 0, w, h);
+                circle.draw(canvas);
+                final int lw = load.getIntrinsicWidth();
+                final int lh = load.getIntrinsicHeight();
+                canvas.save();
+                canvas.rotate(angle, w / 2f, h / 2f);
+                load.setBounds((w - lw) / 2, (h - lh) / 2, (w + lw) / 2, (h + lh) / 2);
+                load.draw(canvas);
+                canvas.restore();
+                if (getVisibility() == View.VISIBLE) {
+                    postInvalidateOnAnimation();
+                }
+            }
         }
     }
 }

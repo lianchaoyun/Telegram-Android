@@ -1,0 +1,248 @@
+package org.telegram.messenger;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.text.TextUtils;
+import android.util.LruCache;
+import android.widget.ImageView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.util.ArrayList;
+
+/**
+ * 短视频数据源：直接使用自建服务里的媒体接口（数据来自 yun.resource 表）。
+ * 接口：GET /api/yunhub/media?formats=video&formats=image&size&seed&page&interests
+ */
+public final class YunVideoApi {
+
+    public static final String BASE_URL = "http://192.168.8.101";
+
+    public static class Item {
+        public long id;
+        public String url = "";
+        public String coverUrl = "";
+        public String title = "";
+        public String group = "";
+        public String type = "video";
+
+        public boolean isVideo() {
+            return "video".equals(type);
+        }
+
+        public boolean isImage() {
+            return "image".equals(type);
+        }
+
+        /** 只保留客户端能正常播放的视频容器，其余（rmvb/wmv/avi/ts 等）跳过。 */
+        public boolean isSupportedVideo() {
+            final String lower = url == null ? "" : url.toLowerCase();
+            return lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".m4v")
+                    || lower.endsWith(".webm") || lower.endsWith(".mkv");
+        }
+
+        public String playbackUrl() {
+            return absolute(url);
+        }
+
+        public String coverFull() {
+            return absolute(TextUtils.isEmpty(coverUrl) ? url : coverUrl);
+        }
+
+        public String toJson() {
+            try {
+                final JSONObject object = new JSONObject();
+                object.put("id", id);
+                object.put("url", url);
+                object.put("cover", coverUrl);
+                object.put("title", title);
+                object.put("group", group);
+                object.put("type", type);
+                return object.toString();
+            } catch (Throwable ignore) {
+                return "{}";
+            }
+        }
+
+        public static Item fromJson(JSONObject object) {
+            final Item item = new Item();
+            item.id = object.optLong("id");
+            item.url = object.optString("url");
+            item.coverUrl = object.optString("cover_url", object.optString("cover"));
+            item.title = object.optString("title");
+            item.group = object.optString("group_name", object.optString("group"));
+            item.type = object.optString("type", "video");
+            return item;
+        }
+    }
+
+    public interface Callback {
+        void onResult(ArrayList<Item> items, int seed, boolean error);
+    }
+
+    private static String absolute(String path) {
+        if (TextUtils.isEmpty(path)) {
+            return "";
+        }
+        if (path.startsWith("http://") || path.startsWith("https://")) {
+            return path;
+        }
+        return BASE_URL + path;
+    }
+
+    public static void fetch(int seed, int page, int size, String interest, Callback callback) {
+        final int requestSeed = seed;
+        final int requestPage = page;
+        final int requestSize = size;
+        final String requestInterest = interest;
+        Utilities.globalQueue.postRunnable(() -> {
+            ArrayList<Item> result = new ArrayList<>();
+            int outSeed = requestSeed;
+            boolean error = false;
+            HttpURLConnection connection = null;
+            try {
+                StringBuilder url = new StringBuilder(BASE_URL)
+                        .append("/api/yunhub/media?formats=video&formats=image")
+                        .append("&size=").append(requestSize)
+                        .append("&page=").append(requestPage)
+                        .append("&seed=").append(Math.max(0, requestSeed));
+                if (!TextUtils.isEmpty(requestInterest)) {
+                    url.append("&interests=").append(URLEncoder.encode(requestInterest, "UTF-8"));
+                }
+                connection = (HttpURLConnection) new URL(url.toString()).openConnection();
+                connection.setConnectTimeout(10000);
+                connection.setReadTimeout(15000);
+                connection.setRequestMethod("GET");
+                final InputStream in = connection.getInputStream();
+                final String body = readFully(in);
+                in.close();
+                final JSONObject response = new JSONObject(body);
+                if (response.optInt("errcode", -1) == 0) {
+                    if (response.has("seed")) {
+                        outSeed = response.optInt("seed", requestSeed);
+                    }
+                    final JSONArray data = response.optJSONArray("data");
+                    if (data != null) {
+                        for (int i = 0; i < data.length(); i++) {
+                            final JSONObject object = data.optJSONObject(i);
+                            if (object == null) {
+                                continue;
+                            }
+                            final Item item = Item.fromJson(object);
+                            if (item.isImage()) {
+                                result.add(item);
+                            } else if (item.isVideo() && item.isSupportedVideo()) {
+                                result.add(item);
+                            }
+                        }
+                    }
+                } else {
+                    error = true;
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+                error = true;
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
+            }
+            final ArrayList<Item> finalResult = result;
+            final int finalSeed = outSeed;
+            final boolean finalError = error;
+            AndroidUtilities.runOnUIThread(() -> callback.onResult(finalResult, finalSeed, finalError));
+        });
+    }
+
+    private static String readFully(InputStream in) throws Exception {
+        final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        final byte[] buffer = new byte[8192];
+        int read;
+        while ((read = in.read(buffer)) != -1) {
+            out.write(buffer, 0, read);
+        }
+        return out.toString("UTF-8");
+    }
+
+    // ── 封面图片加载 ──────────────────────────────────────────────
+
+    private static final LruCache<String, Bitmap> imageCache = new LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        @Override
+        protected int sizeOf(String key, Bitmap value) {
+            return value.getByteCount();
+        }
+    };
+
+    public static void loadImage(String url, ImageView view) {
+        if (view == null) {
+            return;
+        }
+        if (TextUtils.isEmpty(url)) {
+            view.setImageDrawable(null);
+            return;
+        }
+        final Bitmap cached = imageCache.get(url);
+        if (cached != null) {
+            view.setTag(url);
+            view.setImageBitmap(cached);
+            return;
+        }
+        view.setTag(url);
+        view.setImageDrawable(null);
+        Utilities.globalQueue.postRunnable(() -> {
+            final Bitmap bitmap = downloadBitmap(url);
+            if (bitmap == null) {
+                return;
+            }
+            imageCache.put(url, bitmap);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (url.equals(view.getTag())) {
+                    view.setImageBitmap(bitmap);
+                }
+            });
+        });
+    }
+
+    private static Bitmap downloadBitmap(String url) {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(15000);
+            connection.setRequestMethod("GET");
+            final InputStream in = connection.getInputStream();
+            final BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeStream(in, null, bounds);
+            in.close();
+
+            int sample = 1;
+            final int maxSide = Math.max(bounds.outWidth, bounds.outHeight);
+            while (maxSide / sample > 1600) {
+                sample *= 2;
+            }
+
+            connection.disconnect();
+            connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(15000);
+            final InputStream in2 = connection.getInputStream();
+            final BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = sample;
+            final Bitmap bitmap = BitmapFactory.decodeStream(in2, null, options);
+            in2.close();
+            return bitmap;
+        } catch (Throwable ignore) {
+            return null;
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+}

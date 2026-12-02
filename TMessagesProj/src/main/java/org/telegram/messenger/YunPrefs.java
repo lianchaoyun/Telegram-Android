@@ -12,6 +12,7 @@ public final class YunPrefs {
     public static final String TAB_CHATS = "chats";
     public static final String TAB_CONTACTS = "contacts";
     public static final String TAB_MUSIC = "music";
+    public static final String TAB_VIDEO = "video";
     public static final String TAB_SETTINGS = "settings";
 
     private YunPrefs() {

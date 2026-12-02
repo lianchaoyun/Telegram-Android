@@ -134,6 +134,10 @@ public class CustomPreferencesActivity extends BaseFragment {
             YunPrefs.setTabVisible(YunPrefs.TAB_MUSIC, checked);
             showRestartHint();
         });
+        addSwitchRow(context, tabsCard, "视频", YunPrefs.isTabVisible(YunPrefs.TAB_VIDEO), (view, checked) -> {
+            YunPrefs.setTabVisible(YunPrefs.TAB_VIDEO, checked);
+            showRestartHint();
+        });
         addSwitchRow(context, tabsCard, "设置", YunPrefs.isTabVisible(YunPrefs.TAB_SETTINGS), (view, checked) -> {
             YunPrefs.setTabVisible(YunPrefs.TAB_SETTINGS, checked);
             showRestartHint();

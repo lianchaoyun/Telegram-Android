@@ -6180,6 +6180,7 @@
     <string name="MediaTab">Media</string>
     <string name="Files">Files</string>
     <string name="Music">Music</string>
+    <string name="YunVideo">视频</string>
     <string name="Voice">Voice</string>
     <string name="AutoDeleteMediaNever">Never</string>
     <string name="DeleteException">Delete Exception</string>

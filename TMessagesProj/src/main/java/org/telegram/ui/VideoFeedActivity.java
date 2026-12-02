@@ -1,0 +1,583 @@
+package org.telegram.ui;
+
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.PorterDuff;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.TextureView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.PagerSnapHelper;
+import androidx.recyclerview.widget.RecyclerView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.R;
+import org.telegram.messenger.YunVideoApi;
+import org.telegram.messenger.browser.Browser;
+import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.ActionBarMenuItem;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.ItemOptions;
+import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.VideoPlayer;
+
+import java.util.ArrayList;
+
+/**
+ * 短视频信息流：竖向整屏切换，视频自动播放、图片直接展示。
+ * random 模式：每次进入随机 seed；ordered 模式：从挑选页按列表顺序继续。
+ */
+public class VideoFeedActivity extends BaseFragment {
+
+    private static final int MENU_LIST = 1;
+    private static final int MENU_REFRESH = 2;
+
+    private final boolean hasMainTabs;
+    private final boolean orderedMode;
+    private final String interest;
+    private final int startIndex;
+
+    private int seed;
+    private int nextPage;
+    private boolean loading;
+    private boolean ended;
+
+    private final ArrayList<YunVideoApi.Item> items = new ArrayList<>();
+
+    private RecyclerView listView;
+    private LinearLayoutManager layoutManager;
+    private PagerSnapHelper snapHelper;
+    private Adapter adapter;
+    private ProgressBar loadingView;
+    private TextView emptyView;
+    private ActionBarMenuItem menuItem;
+
+    public VideoFeedActivity() {
+        this(null);
+    }
+
+    public VideoFeedActivity(Bundle args) {
+        super(args);
+        hasMainTabs = args != null && args.getBoolean("hasMainTabs", false);
+        orderedMode = args != null && args.getBoolean("ordered", false);
+        interest = args != null ? args.getString("interest", null) : null;
+        seed = args != null ? args.getInt("seed", 0) : 0;
+        startIndex = args != null ? args.getInt("startIndex", 0) : 0;
+        nextPage = args != null ? args.getInt("nextPage", 0) : 0;
+        final String itemsJson = args != null ? args.getString("items", null) : null;
+        if (!TextUtils.isEmpty(itemsJson)) {
+            try {
+                final JSONArray array = new JSONArray(itemsJson);
+                for (int i = 0; i < array.length(); i++) {
+                    final JSONObject object = array.optJSONObject(i);
+                    if (object != null) {
+                        items.add(YunVideoApi.Item.fromJson(object));
+                    }
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+    }
+
+    @Override
+    public View createView(Context context) {
+        actionBar.setAllowOverlayTitle(true);
+        actionBar.setOccupyStatusBar(true);
+        actionBar.setBackgroundColor(Color.TRANSPARENT);
+        actionBar.setTitleColor(Color.WHITE);
+        actionBar.setItemsColor(Color.WHITE, false);
+        actionBar.setTitle("视频");
+        if (!hasMainTabs) {
+            actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        }
+        menuItem = actionBar.createMenu().addItem(10, R.drawable.ic_ab_other);
+        menuItem.addSubItem(MENU_LIST, R.drawable.msg_actions, "列表挑选");
+        if (!orderedMode) {
+            menuItem.addSubItem(MENU_REFRESH, R.drawable.ic_ab_other, "换一批");
+        }
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+            @Override
+            public void onItemClick(int id) {
+                if (id == -1) {
+                    finishFragment();
+                } else if (id == MENU_LIST) {
+                    showPicker();
+                } else if (id == MENU_REFRESH) {
+                    refresh();
+                }
+            }
+        });
+
+        final FrameLayout container = new FrameLayout(context);
+        container.setBackgroundColor(Color.BLACK);
+        if (hasMainTabs) {
+            container.setPadding(0, AndroidUtilities.dp(56) + AndroidUtilities.statusBarHeight, 0, 0);
+        }
+
+        listView = new RecyclerView(context);
+        layoutManager = new LinearLayoutManager(context);
+        listView.setLayoutManager(layoutManager);
+        listView.setAdapter(adapter = new Adapter(context));
+        listView.setBackgroundColor(Color.BLACK);
+        snapHelper = new PagerSnapHelper();
+        snapHelper.attachToRecyclerView(listView);
+        listView.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    updateActivePage();
+                    maybeLoadMore();
+                }
+            }
+        });
+        container.addView(listView, LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+
+        loadingView = new ProgressBar(context);
+        loadingView.getIndeterminateDrawable().setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+        container.addView(loadingView, LayoutHelper.createFrame(
+                LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+
+        emptyView = new TextView(context);
+        emptyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        emptyView.setTextColor(0xFFAAAAAA);
+        emptyView.setGravity(Gravity.CENTER);
+        emptyView.setVisibility(View.GONE);
+        container.addView(emptyView, LayoutHelper.createFrame(
+                LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+
+        fragmentView = container;
+        if (items.isEmpty()) {
+            loadingView.setVisibility(View.VISIBLE);
+            loadFirstPage();
+        } else {
+            loadingView.setVisibility(View.GONE);
+            restoreInitialPosition();
+        }
+        return fragmentView;
+    }
+
+    private void restoreInitialPosition() {
+        listView.post(() -> {
+            if (startIndex > 0 && startIndex < items.size()) {
+                layoutManager.scrollToPositionWithOffset(startIndex, 0);
+            }
+            listView.post(this::updateActivePage);
+        });
+    }
+
+    private void loadFirstPage() {
+        if (loading) {
+            return;
+        }
+        loading = true;
+        YunVideoApi.fetch(seed, 0, 20, interest, (list, outSeed, error) -> {
+            loading = false;
+            if (loadingView != null) {
+                loadingView.setVisibility(View.GONE);
+            }
+            if (adapter == null) {
+                return;
+            }
+            seed = outSeed;
+            nextPage = 1;
+            items.clear();
+            if (!error) {
+                items.addAll(list);
+            }
+            adapter.notifyDataSetChanged();
+            ended = list.isEmpty();
+            updateEmptyView(error);
+            if (!items.isEmpty()) {
+                listView.post(() -> {
+                    if (startIndex > 0 && startIndex < items.size()) {
+                        layoutManager.scrollToPositionWithOffset(startIndex, 0);
+                    }
+                    listView.post(VideoFeedActivity.this::updateActivePage);
+                });
+            }
+        });
+    }
+
+    private void loadMore() {
+        if (loading || ended) {
+            return;
+        }
+        loading = true;
+        YunVideoApi.fetch(seed, nextPage, 20, interest, (list, outSeed, error) -> {
+            loading = false;
+            if (adapter == null || items.isEmpty()) {
+                return;
+            }
+            if (error || list.isEmpty()) {
+                ended = true;
+                return;
+            }
+            final int start = items.size();
+            items.addAll(list);
+            adapter.notifyItemRangeInserted(start, list.size());
+            nextPage++;
+        });
+    }
+
+    private void maybeLoadMore() {
+        if (layoutManager == null) {
+            return;
+        }
+        final int last = layoutManager.findLastVisibleItemPosition();
+        if (last >= items.size() - 3) {
+            loadMore();
+        }
+    }
+
+    private void refresh() {
+        seed = 0;
+        nextPage = 0;
+        ended = false;
+        items.clear();
+        if (adapter != null) {
+            adapter.notifyDataSetChanged();
+        }
+        updateEmptyView(false);
+        if (loadingView != null) {
+            loadingView.setVisibility(View.VISIBLE);
+        }
+        loadFirstPage();
+    }
+
+    private void showPicker() {
+        final Bundle args = new Bundle();
+        args.putBoolean("hasMainTabs", hasMainTabs);
+        if (!TextUtils.isEmpty(interest)) {
+            args.putString("interest", interest);
+        }
+        presentFragment(new VideoPickerActivity(args));
+    }
+
+    private void updateEmptyView(boolean error) {
+        if (emptyView == null) {
+            return;
+        }
+        if (items.isEmpty()) {
+            emptyView.setText(error ? "加载失败，点右上角「换一批」重试" : "暂无内容");
+            emptyView.setVisibility(View.VISIBLE);
+        } else {
+            emptyView.setVisibility(View.GONE);
+        }
+    }
+
+    private void updateActivePage() {
+        if (listView == null || snapHelper == null || layoutManager == null) {
+            return;
+        }
+        final View snap = snapHelper.findSnapView(layoutManager);
+        for (int i = 0; i < listView.getChildCount(); i++) {
+            final View child = listView.getChildAt(i);
+            if (child instanceof VideoPageView) {
+                ((VideoPageView) child).setActive(child == snap);
+            }
+        }
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        pauseAllPlayers();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        listView.post(this::updateActivePage);
+    }
+
+    private void pauseAllPlayers() {
+        if (listView == null) {
+            return;
+        }
+        for (int i = 0; i < listView.getChildCount(); i++) {
+            final View child = listView.getChildAt(i);
+            if (child instanceof VideoPageView) {
+                ((VideoPageView) child).setActive(false);
+            }
+        }
+    }
+
+    private class Adapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+
+        private final Context context;
+
+        Adapter(Context context) {
+            this.context = context;
+        }
+
+        @NonNull
+        @Override
+        public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            final VideoPageView page = new VideoPageView(context);
+            page.setLayoutParams(new RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            return new RecyclerView.ViewHolder(page) {
+            };
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+            ((VideoPageView) holder.itemView).bind(items.get(position));
+        }
+
+        @Override
+        public void onViewRecycled(@NonNull RecyclerView.ViewHolder holder) {
+            ((VideoPageView) holder.itemView).release();
+        }
+
+        @Override
+        public int getItemCount() {
+            return items.size();
+        }
+    }
+
+    /** 单页：封面 + 视频/图片 + 底部信息 + 菜单，按下不拦截滑动。 */
+    private class VideoPageView extends FrameLayout {
+
+        private final ImageView coverView;
+        private final TextureView textureView;
+        private final ProgressBar progressView;
+        private final TextView errorView;
+        private final TextView titleView;
+        private final TextView subtitleView;
+        private final ImageView menuView;
+
+        private YunVideoApi.Item item;
+        private VideoPlayer player;
+        private boolean active;
+        private int videoWidth, videoHeight;
+
+        VideoPageView(Context context) {
+            super(context);
+            setBackgroundColor(Color.BLACK);
+
+            coverView = new ImageView(context);
+            coverView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            addView(coverView, LayoutHelper.createFrame(
+                    LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+
+            textureView = new TextureView(context);
+            textureView.setVisibility(View.INVISIBLE);
+            addView(textureView, LayoutHelper.createFrame(
+                    LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+
+            final View scrim = new View(context);
+            scrim.setBackground(new GradientDrawable(
+                    GradientDrawable.Orientation.BOTTOM_TOP,
+                    new int[]{0xD9000000, 0x00000000}));
+            addView(scrim, LayoutHelper.createFrame(
+                    LayoutHelper.MATCH_PARENT, 180, Gravity.BOTTOM));
+
+            titleView = new TextView(context);
+            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            titleView.setTextColor(Color.WHITE);
+            titleView.setTypeface(AndroidUtilities.bold());
+            titleView.setMaxLines(2);
+            titleView.setEllipsize(TextUtils.TruncateAt.END);
+            addView(titleView, LayoutHelper.createFrame(
+                    LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
+                    Gravity.LEFT | Gravity.BOTTOM, 16, 0, 72, bottomInfoMargin() + 22));
+
+            subtitleView = new TextView(context);
+            subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            subtitleView.setTextColor(0xCCFFFFFF);
+            subtitleView.setSingleLine(true);
+            addView(subtitleView, LayoutHelper.createFrame(
+                    LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
+                    Gravity.LEFT | Gravity.BOTTOM, 16, 0, 72, bottomInfoMargin()));
+
+            menuView = new ImageView(context);
+            menuView.setImageResource(R.drawable.msg_actions);
+            menuView.setColorFilter(Color.WHITE);
+            menuView.setScaleType(ImageView.ScaleType.CENTER);
+            menuView.setContentDescription("更多");
+            menuView.setOnClickListener(v -> showPageMenu());
+            addView(menuView, LayoutHelper.createFrame(
+                    44, 44, Gravity.RIGHT | Gravity.BOTTOM, 0, 0, 12, bottomInfoMargin() - 4));
+
+            progressView = new ProgressBar(context);
+            progressView.getIndeterminateDrawable().setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+            progressView.setVisibility(View.GONE);
+            addView(progressView, LayoutHelper.createFrame(
+                    LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+
+            errorView = new TextView(context);
+            errorView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            errorView.setTextColor(Color.WHITE);
+            errorView.setGravity(Gravity.CENTER);
+            errorView.setVisibility(View.GONE);
+            errorView.setOnClickListener(v -> openInBrowser());
+            addView(errorView, LayoutHelper.createFrame(
+                    LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+
+            setOnClickListener(v -> togglePlayback());
+        }
+
+        private int bottomInfoMargin() {
+            return hasMainTabs ? AndroidUtilities.dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS + 12) : AndroidUtilities.dp(16);
+        }
+
+        void bind(YunVideoApi.Item item) {
+            release();
+            this.item = item;
+            active = false;
+            errorView.setVisibility(View.GONE);
+            textureView.setVisibility(View.INVISIBLE);
+            progressView.setVisibility(View.GONE);
+            titleView.setText(item.title);
+            subtitleView.setText(TextUtils.isEmpty(item.group) ? "" : item.group);
+            YunVideoApi.loadImage(item.coverFull(), coverView);
+
+            if (item.isVideo() && item.isSupportedVideo()) {
+                prepareVideo();
+            }
+        }
+
+        private void prepareVideo() {
+            try {
+                player = new VideoPlayer(false, false);
+                player.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
+                    @Override
+                    public void onStateChanged(boolean playWhenReady, int playbackState) {
+                        if (playbackState == 3 || playbackState == 4) {
+                            progressView.setVisibility(View.GONE);
+                        } else if (playbackState == 2 && active) {
+                            progressView.setVisibility(View.VISIBLE);
+                        }
+                    }
+
+                    @Override
+                    public void onError(VideoPlayer videoPlayer, Exception e) {
+                        showPlaybackError();
+                    }
+
+                    @Override
+                    public void onVideoSizeChanged(int width, int height, int unappliedRotationDegrees, float pixelWidthHeightRatio) {
+                        videoWidth = width;
+                        videoHeight = height;
+                        updateTextureMatrix();
+                    }
+
+                    @Override
+                    public void onRenderedFirstFrame() {
+                        textureView.setVisibility(View.VISIBLE);
+                        progressView.setVisibility(View.GONE);
+                    }
+                });
+                player.setTextureView(textureView);
+                player.setLooping(true);
+                player.preparePlayer(Uri.parse(item.playbackUrl()), "other");
+                if (active) {
+                    player.play();
+                } else {
+                    player.pause();
+                }
+            } catch (Throwable e) {
+                showPlaybackError();
+            }
+        }
+
+        private void showPlaybackError() {
+            if (progressView != null) {
+                progressView.setVisibility(View.GONE);
+            }
+            if (errorView != null) {
+                errorView.setText("无法播放，点击用浏览器打开");
+                errorView.setVisibility(View.VISIBLE);
+            }
+        }
+
+        void setActive(boolean value) {
+            if (active == value) {
+                return;
+            }
+            active = value;
+            if (player != null) {
+                if (value) {
+                    player.play();
+                } else {
+                    player.pause();
+                }
+            }
+        }
+
+        void release() {
+            if (player != null) {
+                player.releasePlayer(false);
+                player = null;
+            }
+        }
+
+        private void togglePlayback() {
+            if (player != null) {
+                if (player.isPlaying()) {
+                    player.pause();
+                } else {
+                    player.play();
+                }
+            }
+        }
+
+        private void showPageMenu() {
+            if (item == null || getParentActivity() == null) {
+                return;
+            }
+            ItemOptions.makeOptions(VideoFeedActivity.this, menuView)
+                    .add(R.drawable.msg_openin, "浏览器打开", this::openInBrowser)
+                    .add(R.drawable.msg_copy, "复制链接", () -> AndroidUtilities.addToClipboard(item.playbackUrl()))
+                    .show();
+        }
+
+        private void openInBrowser() {
+            if (item != null && getParentActivity() != null) {
+                Browser.openUrlInSystemBrowser(getParentActivity(), item.playbackUrl());
+            }
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            updateTextureMatrix();
+        }
+
+        private void updateTextureMatrix() {
+            if (textureView == null || videoWidth <= 0 || videoHeight <= 0) {
+                return;
+            }
+            final float viewW = getWidth();
+            final float viewH = getHeight();
+            if (viewW <= 0 || viewH <= 0) {
+                return;
+            }
+            final float scale = Math.max(viewW / videoWidth, viewH / videoHeight);
+            final float dx = (viewW - videoWidth * scale) / 2f;
+            final float dy = (viewH - videoHeight * scale) / 2f;
+            final Matrix matrix = new Matrix();
+            matrix.setScale(scale, scale);
+            matrix.postTranslate(dx, dy);
+            textureView.setTransform(matrix);
+        }
+    }
+}

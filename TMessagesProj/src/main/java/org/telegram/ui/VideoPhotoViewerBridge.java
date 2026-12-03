@@ -84,8 +84,14 @@ public final class VideoPhotoViewerBridge {
                         }
                         final ArrayList<Object> list = new ArrayList<>();
                         list.add(object);
+                        // 第三个参数不能传 SELECT_TYPE_NO_SELECT：
+                        // 它等于 -1，会让 PhotoViewer.onPhotoShow 走进
+                        // 「sendPhotoType == SELECT_TYPE_NO_SELECT」分支，
+                        // 把列表元素强转成 MediaController.PhotoEntry，
+                        // 抛 MessageObject cannot be cast to PhotoEntry。
+                        // 传 0（普通模式）可避开该分支。
                         PhotoViewer.getInstance().openPhotoForSelect(
-                                list, 0, PhotoViewer.SELECT_TYPE_NO_SELECT, false,
+                                list, 0, 0, false,
                                 new PhotoViewer.EmptyPhotoViewerProvider() {
                                 }, null);
                         callback.onStatus("已交给 PhotoViewer");
@@ -129,14 +135,25 @@ public final class VideoPhotoViewerBridge {
 
                 final FileLoader loader = FileLoader.getInstance(account);
                 loader.setLocalPathTo(document, file.getAbsolutePath());
-                final File resolved = loader.getPathToAttach(document, true);
-                report.append("绑定后路径: ")
-                      .append(resolved == null ? "null" : resolved.getAbsolutePath())
-                      .append("\n路径存在: ")
-                      .append(resolved != null && resolved.exists()).append('\n');
+
+                final File forced = loader.getPathToAttach(document, true);
+                report.append("forceCache=true 路径: ")
+                      .append(forced == null ? "null" : forced.getAbsolutePath())
+                      .append("\n  存在: ")
+                      .append(forced != null && forced.exists()).append('\n');
+
+                final File direct = loader.getPathToAttach(document, false);
+                report.append("forceCache=false 路径: ")
+                      .append(direct == null ? "null" : direct.getAbsolutePath())
+                      .append("\n  存在: ")
+                      .append(direct != null && direct.exists()).append('\n');
+
+                report.append("localPath: ").append(document.localPath).append('\n');
 
                 final MessageObject object = buildMessageObject(account, document);
                 report.append("MessageObject: ").append(object == null ? "null" : "ok")
+                      .append("\nisVideo(): ")
+                      .append(object != null && object.isVideo())
                       .append("\nvideo 标记: ")
                       .append(object != null && object.messageOwner != null
                               && object.messageOwner.media != null
@@ -291,6 +308,10 @@ public final class VideoPhotoViewerBridge {
         document.mime_type = "video/mp4";
         document.size = (int) Math.min(Integer.MAX_VALUE, file.length());
         document.date = (int) (System.currentTimeMillis() / 1000);
+        // FileLoader.getPathToAttach 在 forceCache=false 时会优先返回
+        // document.localPath（见 FileLoader:1357），比 filePathDatabase
+        // 更直接；setLocalPathTo 写的 type 与查询用的 type 不一定一致。
+        document.localPath = file.getAbsolutePath();
 
         final TLRPC.TL_documentAttributeVideo video =
                 new TLRPC.TL_documentAttributeVideo();

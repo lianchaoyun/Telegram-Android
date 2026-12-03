@@ -97,7 +97,19 @@ public final class VideoPhotoViewerBridge {
         if (e == null) {
             return "unknown";
         }
-        return e.getClass().getSimpleName() + ": " + e.getMessage();
+        // 把前几帧打进提示里：ClassCastException 只有看到类名才能定位
+        final StringBuilder sb = new StringBuilder();
+        sb.append(e.getClass().getSimpleName());
+        if (e.getMessage() != null) {
+            sb.append(": ").append(e.getMessage());
+        }
+        final StackTraceElement[] frames = e.getStackTrace();
+        for (int i = 0; i < frames.length && i < 4; i++) {
+            sb.append("\n  at ").append(frames[i].getClassName())
+              .append('.').append(frames[i].getMethodName())
+              .append(':').append(frames[i].getLineNumber());
+        }
+        return sb.toString();
     }
 
     // ── 下载 ────────────────────────────────────────────────────
@@ -245,12 +257,21 @@ public final class VideoPhotoViewerBridge {
         message.date = now;
         message.flags |= TLRPC.MESSAGE_FLAG_HAS_MEDIA;
         message.media = new TLRPC.TL_messageMediaDocument();
-        message.media.flags |= 1;   // FLAG_0: 带 document
+        message.media.flags |= 1;      // FLAG_0: 带 document
+        message.media.video = true;    // FLAG_6: 标记为视频消息
+        message.media.flags |= 1 << 6;
         message.media.document = document;
-        message.peer_id = new TLRPC.TL_peerUser();
         final long selfId = UserConfig.getInstance(account).getClientUserId();
-        message.peer_id.user_id = selfId != 0 ? selfId : 1L;
-        message.dialog_id = selfId != 0 ? selfId : 1L;
+        final long peerId = selfId != 0 ? selfId : 1L;
+        message.peer_id = new TLRPC.TL_peerUser();
+        message.peer_id.user_id = peerId;
+        // from_id 必须一并给出：PhotoViewer/MessageObject 里有多处
+        // 直接把 from_id 当 TL_peerUser 强转，缺失时会抛
+        // ClassCastException 或 NPE。
+        message.from_id = new TLRPC.TL_peerUser();
+        message.from_id.user_id = peerId;
+        message.flags |= TLRPC.MESSAGE_FLAG_HAS_FROM_ID;
+        message.dialog_id = peerId;
         return new MessageObject(account, message, false, false);
     }
 }

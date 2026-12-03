@@ -4485,6 +4485,23 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             if (loadInitialVideo) {
                 loadInitialVideo = false;
                 progressView.setVisibility(View.INVISIBLE);
+                // YUNHUB_STREAM: 我们的伪造 document 如果让 FileLoader 去下载，
+                // 失败后会走到这里，而 currentPlayingVideoFile 可能还是 null，
+                // 用 null 的播放地址重置播放器会直接报「无法打开该视频」。
+                // 这里改成播我们的流式地址。
+                if (currentPlayingVideoFile == null
+                        && currentPlayingVideoQualityFiles == null
+                        && currentMessageObject != null) {
+                    final String source = getYunHubStreamSource(currentMessageObject);
+                    if (source != null) {
+                        final Uri uri = source.startsWith("http")
+                                ? Uri.parse(source)
+                                : Uri.fromFile(new File(source));
+                        preparePlayer(null, uri, true, false,
+                                editState.savedFilterState, false, 0);
+                        return;
+                    }
+                }
                 preparePlayer(currentPlayingVideoQualityFiles, currentPlayingVideoFile, false, false, editState.savedFilterState, false, 0);
             } else if (tryStartRequestPreviewOnFinish) {
                 releasePlayer(false);
@@ -10569,12 +10586,26 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         return;
                     }
                     FileLog.e(e);
+                    // YUNHUB_STREAM: 我们的流式视频播放失败时，改用
+                    // 「完整下载 + 本地文件播放」兜底，不再直接报错。
+                    if (currentMessageObject != null) {
+                        final String source =
+                                getYunHubStreamSource(currentMessageObject);
+                        // 只有网络流式失败才值得兜底（本地文件播失败没法再兜）
+                        if (source != null && source.startsWith("http")
+                                && VideoPhotoViewerBridge.onStreamPlaybackFailed(
+                                        currentMessageObject, source)) {
+                            return;
+                        }
+                    }
                     if (!menuItem.isSubItemVisible(gallery_menu_openin)) {
                         return;
                     }
                     AlertDialog.Builder builder = new AlertDialog.Builder(parentActivity, resourcesProvider);
                     builder.setTitle(getString("AppName", R.string.AppName));
-                    builder.setMessage(getString(R.string.CantPlayVideo));
+                    builder.setMessage(getString(R.string.CantPlayVideo)
+                            + "\n\n" + e.getClass().getSimpleName()
+                            + ": " + e.getMessage());
                     builder.setPositiveButton(getString("Open", R.string.Open), (dialog, which) -> {
                         try {
                             AndroidUtilities.openForView(currentMessageObject, parentActivity, resourcesProvider, true);
@@ -16418,10 +16449,15 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     }
 
     /**
-     * YUNHUB_STREAM: 从 document.file_reference 里取出我们的流式播放地址。
+     * YUNHUB_STREAM: 取我们的视频播放源。
+     *
+     * 返回值有两种形态：
+     * - http(s)://…  → 走网络流式播放
+     * - /绝对路径      → 本地已有完整文件，直接播本地文件
+     *
      * 返回 null 表示这不是我们的消息，调用方按原逻辑处理。
      */
-    private static String getYunHubStreamUrl(MessageObject messageObject) {
+    private static String getYunHubStreamSource(MessageObject messageObject) {
         if (messageObject == null || messageObject.messageOwner == null) {
             return null;
         }
@@ -16435,7 +16471,6 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 || document.file_reference.length == 0) {
             return null;
         }
-        final String tag = "yunhub-stream:";
         final String ref;
         try {
             ref = new String(document.file_reference,
@@ -16443,6 +16478,13 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         } catch (Throwable e) {
             return null;
         }
+        final String localTag = VideoPhotoViewerBridge.LOCAL_TAG;
+        if (ref.startsWith(localTag)) {
+            // 流式失败兜底后已下载成完整文件，改播本地
+            final String path = ref.substring(localTag.length());
+            return path.isEmpty() ? null : path;
+        }
+        final String tag = VideoPhotoViewerBridge.STREAM_TAG;
         if (!ref.startsWith(tag)) {
             return null;
         }
@@ -16466,11 +16508,15 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         // 这里是纯新增的提前返回，下面的原有分支一行未改，
         // 原版播放器的行为完全不受影响。
         if (index >= 0 && index < imagesArr.size()) {
-            final String streamUrl = getYunHubStreamUrl(imagesArr.get(index));
-            if (streamUrl != null) {
+            final String source = getYunHubStreamSource(imagesArr.get(index));
+            if (source != null) {
                 photoProgressViews[a].setBackgroundState(PROGRESS_NONE, animated, true);
                 if (a == 0) {
-                    preparePlayer(null, Uri.parse(streamUrl), true, false,
+                    // http 源走网络流式；绝对路径是已下载好的本地文件
+                    final Uri uri = source.startsWith("http")
+                            ? Uri.parse(source)
+                            : Uri.fromFile(new File(source));
+                    preparePlayer(null, uri, true, false,
                             editState.savedFilterState, false, 0);
                 }
                 return;

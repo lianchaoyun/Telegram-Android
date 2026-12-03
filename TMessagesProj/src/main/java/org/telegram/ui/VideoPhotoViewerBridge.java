@@ -73,7 +73,7 @@ public final class VideoPhotoViewerBridge {
                     object = buildPhotoObject(account, file, url);
                 } else {
                     // 视频不落盘：ExoPlayer 直接拉流
-                    object = buildStreamVideoObject(account, url, title);
+                    object = buildStreamVideoObject(account, url, title, null);
                 }
 
                 AndroidUtilities.runOnUIThread(() -> {
@@ -461,7 +461,8 @@ public final class VideoPhotoViewerBridge {
                         // 视频不落盘：ExoPlayer 直接拉流，秒开且能拖进度
                         object = buildStreamVideoObject(account,
                                                        item.playbackUrl(),
-                                                       item.title);
+                                                       item.title,
+                                                       item.coverUrl);
                     }
                 } catch (Throwable e) {
                     FileLog.e(e);
@@ -550,6 +551,69 @@ public final class VideoPhotoViewerBridge {
         }
     }
 
+    // ── 流式播放失败兜底 ──────────────────────────────────────
+
+    /**
+     * 流式播放失败时的兜底：把整个文件下载下来，改走本地文件播放。
+     *
+     * PhotoViewer.onError 会调用这里。返回 true 表示已接管，
+     * 不再弹「无法打开该视频」。
+     */
+    public static boolean onStreamPlaybackFailed(MessageObject messageObject,
+                                                String url) {
+        if (messageObject == null || TextUtils.isEmpty(url)) {
+            return false;
+        }
+        final TLRPC.Document document = messageObject.getDocument();
+        if (document == null) {
+            return false;
+        }
+        final int account = UserConfig.selectedAccount;
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                final File file = download(url, false, new Callback() {
+                    @Override
+                    public void onProgress(String text) {
+                    }
+
+                    @Override
+                    public void onStatus(String text) {
+                    }
+
+                    @Override
+                    public void onError(String text) {
+                    }
+                });
+                if (file == null || !file.exists() || file.length() == 0) {
+                    throw new IllegalStateException("download returned empty file");
+                }
+                // 改用本地文件播放：把标记从「流式」换成「本地」
+                document.localPath = file.getAbsolutePath();
+                FileLoader.getInstance(account).setLocalPathTo(
+                        document, file.getAbsolutePath());
+                document.file_reference = (LOCAL_TAG + file.getAbsolutePath())
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                AndroidUtilities.runOnUIThread(VideoPhotoViewerBridge::restartPlayback);
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        });
+        return true;
+    }
+
+    /** 让 PhotoViewer 重新走一次播放准备流程。 */
+    private static void restartPlayback() {
+        try {
+            final java.lang.reflect.Method method = PhotoViewer.class
+                    .getDeclaredMethod("checkProgress", int.class, boolean.class,
+                            boolean.class);
+            method.setAccessible(true);
+            method.invoke(PhotoViewer.getInstance(), 0, false, false);
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
+    }
+
     /** 视频：构造 TL_document 并绑定本地路径，返回可直接播放的消息对象。 */
     private static MessageObject buildVideoObject(int account, File file,
                                                   String title) {
@@ -569,12 +633,22 @@ public final class VideoPhotoViewerBridge {
      */
     public static final String STREAM_TAG = "yunhub-stream:";
 
+    /** 流式失败兜底后改用本地文件播放时写入的前缀。 */
+    public static final String LOCAL_TAG = "yunhub-local:";
+
     /**
      * 构造一个「不落盘」的视频消息对象。
      * 播放由 ExoPlayer 直接拉流完成：秒开、可拖进度、零缓存占用。
+     *
+     * @param coverUrl 封面地址。用来给 document 挂一个真实存在的本地文件，
+     *                 否则 FileLoader 会尝试去 Telegram 下载这个伪造的
+     *                 document，失败后发 filePreparingFailed，
+     *                 而那条路径会用 null 的播放地址重置播放器，
+     *                 直接报「无法打开该视频」。
      */
     private static MessageObject buildStreamVideoObject(int account, String url,
-                                                        String title) {
+                                                        String title,
+                                                        String coverUrl) {
         final int[] meta = readRemoteMetadata(url);
 
         final TLRPC.TL_document document = new TLRPC.TL_document();
@@ -583,9 +657,37 @@ public final class VideoPhotoViewerBridge {
         document.dc_id = 4;
         document.mime_type = "video/mp4";
         document.date = (int) (System.currentTimeMillis() / 1000);
-        // 播放地址放在 file_reference 里，localPath 留空表示「没有本地文件」
+        // 播放地址放在 file_reference 里
         document.file_reference = (STREAM_TAG + url).getBytes(
                 java.nio.charset.StandardCharsets.UTF_8);
+
+        // 挂一个真实存在的本地文件（封面图）：
+        // 1) FileLoader 看到 localPath 存在就不会再去下载这个伪造 document；
+        // 2) ImageReceiver 用它当预览帧，播放前不再黑屏。
+        if (!TextUtils.isEmpty(coverUrl)) {
+            try {
+                final File cover = download(coverUrl, true, new Callback() {
+                    @Override
+                    public void onProgress(String text) {
+                    }
+
+                    @Override
+                    public void onStatus(String text) {
+                    }
+
+                    @Override
+                    public void onError(String text) {
+                    }
+                });
+                if (cover != null && cover.exists() && cover.length() > 0) {
+                    document.localPath = cover.getAbsolutePath();
+                    FileLoader.getInstance(account).setLocalPathTo(
+                            document, cover.getAbsolutePath());
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        }
 
         final TLRPC.TL_documentAttributeVideo video =
                 new TLRPC.TL_documentAttributeVideo();

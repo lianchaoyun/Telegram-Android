@@ -268,6 +268,9 @@ public class VideoFeedActivity extends BaseFragment {
                     listView.post(updateActiveRunnable);
                 });
                 AndroidUtilities.runOnUIThread(this::updateActivePage, 500);
+                // 数据一到就直接进内置播放器：列表只是数据入口，
+                // 真正的播放/浏览全部由 PhotoViewer 负责。
+                AndroidUtilities.runOnUIThread(this::autoOpenPhotoViewer, 600);
             }
         });
     }
@@ -374,6 +377,17 @@ public class VideoFeedActivity extends BaseFragment {
 
     /** PhotoViewer 验证是否正在进行，避免重复点击叠出多个任务。 */
     private boolean pvBusy;
+    /** 本次进入页面是否已自动打开过 PhotoViewer，避免返回后又被弹出来。 */
+    private boolean autoOpened;
+
+    /** 数据加载完成后自动进入内置播放器（形态 B：列表仅作数据入口）。 */
+    private void autoOpenPhotoViewer() {
+        if (autoOpened || pvBusy || items.isEmpty() || activeItem == null) {
+            return;
+        }
+        autoOpened = true;
+        openInPhotoViewer();
+    }
 
     /** 验证入口：把当前视频包装成 TL 对象交给内置 PhotoViewer。 */
     private void openInPhotoViewer() {
@@ -1353,23 +1367,12 @@ public class VideoFeedActivity extends BaseFragment {
                 return;
             }
             active = value;
-            if (value) {
-                // 激活时才创建播放器并加载媒体源。
-                // 预加载的相邻页如果也 prepare，会各自占用一个 ExoPlayer
-                // 与 MediaCodec，不仅浪费，还会跟当前页抢音频焦点。
-                if (isVideoPage) {
-                    prepareVideo();
-                }
-            }
-            if (player == null) {
-                return;
-            }
-            if (value) {
-                player.play();
-                showControls();
-                startProgressUpdates();
-            } else {
+            // 列表内不再播放：播放全部交给内置 PhotoViewer。
+            // 这里只负责在失去焦点时停掉残留的播放器与进度刷新。
+            if (player != null) {
                 player.pause();
+            }
+            if (!value) {
                 stopProgressUpdates();
                 hideControls(false);
             }

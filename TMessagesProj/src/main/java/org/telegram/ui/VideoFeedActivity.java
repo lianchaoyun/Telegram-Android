@@ -495,6 +495,12 @@ public class VideoFeedActivity extends BaseFragment {
         private float extraScale = 1f;
         private float extraTx, extraTy;
         private float lastTouchX, lastTouchY;
+        /** 水平拖动调进度时的起始位置与手势起点。 */
+        private float downX, downY;
+        private float seekStartProgress;
+        private boolean seeking;
+        /** 长按倍速是否生效中。 */
+        private boolean speedBoosted;
 
         private final ScaleGestureDetector scaleDetector;
         private final GestureDetector gestureDetector;
@@ -754,6 +760,20 @@ public class VideoFeedActivity extends BaseFragment {
                     clampAndApply();
                     return true;
                 }
+
+                @Override
+                public void onLongPress(MotionEvent e) {
+                    // 长按 2 倍速，松手恢复（在 ACTION_UP 里还原）
+                    if (!isVideoPage || player == null || seeking || speedBoosted) {
+                        return;
+                    }
+                    if (!player.getPlayWhenReady()) {
+                        return;
+                    }
+                    speedBoosted = true;
+                    player.setPlaybackSpeed(2f);
+                    showControls();
+                }
             });
             scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override
@@ -782,27 +802,78 @@ public class VideoFeedActivity extends BaseFragment {
                 if (action == MotionEvent.ACTION_DOWN) {
                     lastTouchX = event.getX();
                     lastTouchY = event.getY();
+                    downX = event.getX();
+                    downY = event.getY();
+                    seeking = false;
+                    if (player != null && player.getDuration() > 0) {
+                        seekStartProgress =
+                                player.getCurrentPosition() / (float) player.getDuration();
+                    } else {
+                        seekStartProgress = 0f;
+                    }
                     if (extraScale > 1.01f) {
                         requestParentDisallowIntercept(true);
                     }
                 } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
                     requestParentDisallowIntercept(true);
                 } else if (action == MotionEvent.ACTION_MOVE) {
+                    final float dx = event.getX() - downX;
+                    final float dy = event.getY() - downY;
                     if (extraScale > 1.01f && !scaleDetector.isInProgress()) {
+                        // 放大后：拖动平移画面
                         extraTx += event.getX() - lastTouchX;
                         extraTy += event.getY() - lastTouchY;
                         clampAndApply();
+                    } else if (isVideoPage && !scaleDetector.isInProgress()
+                            && player != null && player.getDuration() > 0
+                            && Math.abs(dx) > AndroidUtilities.dp(8)
+                            && Math.abs(dx) > Math.abs(dy) * 1.5f) {
+                        // 水平拖动：调进度（竖直方向留给翻页）
+                        if (!seeking) {
+                            seeking = true;
+                            requestParentDisallowIntercept(true);
+                            removeCallbacks(hideControlsRunnable);
+                        }
+                        final long duration = player.getDuration();
+                        final float delta = dx / Math.max(1f, getWidth());
+                        final float target =
+                                Math.max(0f, Math.min(1f, seekStartProgress + delta));
+                        videoPlayerSeekBar.setProgress(target);
+                        seekbarView.invalidate();
+                        timeView.setText(formatTime((long) (duration * target))
+                                        + " / " + formatTime(duration));
+                        showControls();
                     }
                     lastTouchX = event.getX();
                     lastTouchY = event.getY();
                 } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    if (seeking) {
+                        seeking = false;
+                        if (player != null && player.getDuration() > 0) {
+                            player.seekTo((long) (player.getDuration()
+                                                  * videoPlayerSeekBar.getProgress()));
+                        }
+                        updateProgress();
+                        scheduleHideControls();
+                    }
+                    if (speedBoosted) {
+                        speedBoosted = false;
+                        if (player != null) {
+                            player.setPlaybackSpeed(1f);
+                        }
+                    }
                     if (extraScale <= 1.01f) {
                         requestParentDisallowIntercept(false);
                     }
                 }
                 scaleDetector.onTouchEvent(event);
                 gestureDetector.onTouchEvent(event);
-                return scaleDetector.isInProgress() || extraScale > 1.01f;
+                // 必须返回 true：返回 false 时事件没有被消费，
+                // RecyclerView 接管后 GestureDetector 收不到完整的 DOWN→UP，
+                // 单击/双击/长按全部失效（只剩翻页和进度条可用）。
+                // 返回 true 不影响翻页 —— 父容器仍可在 MOVE 时通过
+                // onInterceptTouchEvent 抢走事件。
+                return true;
             });
         }
 

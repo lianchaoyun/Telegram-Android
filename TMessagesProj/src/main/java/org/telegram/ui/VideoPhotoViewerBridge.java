@@ -349,6 +349,17 @@ public final class VideoPhotoViewerBridge {
                                 ArrayList<org.telegram.messenger.YunVideoApi.Item> items,
                                 int startIndex, int maxCount,
                                 Callback callback) {
+        openList(fragment, items, startIndex, maxCount, null, callback);
+    }
+
+    /**
+     * @param onClosed 播放器关闭后回调（可为 null）。用于把整页当作播放器时
+     *                 退出当前 Fragment。
+     */
+    public static void openList(BaseFragment fragment,
+                                ArrayList<org.telegram.messenger.YunVideoApi.Item> items,
+                                int startIndex, int maxCount,
+                                Runnable onClosed, Callback callback) {
         if (items == null || items.isEmpty()) {
             callback.onError("列表为空");
             return;
@@ -398,10 +409,19 @@ public final class VideoPhotoViewerBridge {
                         callback.onError("no activity to host PhotoViewer");
                         return;
                     }
+                    final PhotoViewer.EmptyPhotoViewerProvider provider =
+                            new PhotoViewer.EmptyPhotoViewerProvider() {
+                                @Override
+                                public void onClose() {
+                                    super.onClose();
+                                    if (onClosed != null) {
+                                        onClosed.run();
+                                    }
+                                }
+                            };
                     final boolean opened = PhotoViewer.getInstance().openPhoto(
                             messages, 0, messages.get(0).getDialogId(), 0, 0,
-                            new PhotoViewer.EmptyPhotoViewerProvider() {
-                            });
+                            provider);
                     if (opened) {
                         callback.onStatus("已打开 " + messages.size() + " 条");
                     } else {

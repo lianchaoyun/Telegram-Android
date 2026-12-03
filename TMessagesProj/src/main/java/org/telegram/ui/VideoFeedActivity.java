@@ -74,6 +74,8 @@ public class VideoFeedActivity extends BaseFragment {
     private boolean muted;
 
     private final ArrayList<YunVideoApi.Item> items = new ArrayList<>();
+    /** 当前存活的页面（含已滚出屏幕但尚未被回收的），用于统一暂停/释放播放器。 */
+    private final ArrayList<VideoPageView> livePages = new ArrayList<>();
 
     private RecyclerView listView;
     private LinearLayoutManager layoutManager;
@@ -357,10 +359,40 @@ public class VideoFeedActivity extends BaseFragment {
         if (listView == null) {
             return;
         }
+        // 先按可见子 View 处理（覆盖当前屏），
+        // 再补一遍存活页面 —— 被 RecyclerView 回收进池、但尚未走
+        // onViewRecycled 的页面不在 getChildAt 里，只遍历可见子 View
+        // 会漏掉它们，表现为「退出后还有声音」。
         for (int i = 0; i < listView.getChildCount(); i++) {
             final View child = listView.getChildAt(i);
             if (child instanceof VideoPageView) {
                 ((VideoPageView) child).setActive(false);
+            }
+        }
+        for (int i = 0; i < livePages.size(); i++) {
+            livePages.get(i).setActive(false);
+        }
+    }
+
+    /**
+     * 页面销毁时必须释放所有播放器。
+     * RecyclerView 只会对「被回收的 ViewHolder」调 onViewRecycled，
+     * 而退出时仍在屏幕上显示的页面永远等不到那个回调 ——
+     * 它们的 ExoPlayer 会一直持有 MediaCodec 并继续出声。
+     */
+    @Override
+    public void onFragmentDestroy() {
+        super.onFragmentDestroy();
+        for (int i = 0; i < livePages.size(); i++) {
+            livePages.get(i).release();
+        }
+        livePages.clear();
+        if (listView != null) {
+            for (int i = 0; i < listView.getChildCount(); i++) {
+                final View child = listView.getChildAt(i);
+                if (child instanceof VideoPageView) {
+                    ((VideoPageView) child).release();
+                }
             }
         }
     }
@@ -379,6 +411,7 @@ public class VideoFeedActivity extends BaseFragment {
             final VideoPageView page = new VideoPageView(context);
             page.setLayoutParams(new RecyclerView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            livePages.add(page);
             return new RecyclerView.ViewHolder(page) {
             };
         }
@@ -391,6 +424,9 @@ public class VideoFeedActivity extends BaseFragment {
 
         @Override
         public void onViewRecycled(@NonNull RecyclerView.ViewHolder holder) {
+            // 只释放播放器，不从 livePages 移除：
+            // 该 ViewHolder 之后从复用池取出时不会重新走 onCreateViewHolder，
+            // 移出追踪表就再也覆盖不到它，退出时必然漏释放。
             ((VideoPageView) holder.itemView).release();
         }
 
@@ -431,6 +467,8 @@ public class VideoFeedActivity extends BaseFragment {
         private boolean controlsVisible = true;
         private boolean firstFrameRendered;
         private boolean isVideoPage;
+        /** 当前已加载进播放器的媒体地址，用于跳过重复 prepare。 */
+        private String preparedUrl;
         private float extraScale = 1f;
         private float extraTx, extraTy;
         private float lastTouchX, lastTouchY;
@@ -763,6 +801,7 @@ public class VideoFeedActivity extends BaseFragment {
             this.item = item;
             active = false;
             firstFrameRendered = false;
+            preparedUrl = null;   // 换了内容，下次激活必须重新加载
             extraScale = 1f;
             extraTx = 0f;
             extraTy = 0f;
@@ -784,7 +823,11 @@ public class VideoFeedActivity extends BaseFragment {
             errorContainer.setVisibility(View.GONE);
             bufferView.setVisibility(View.GONE);
             videoCoverView.setVisibility(View.VISIBLE);
-            textureView.setVisibility(View.GONE);
+            // 必须用 INVISIBLE 而不是 GONE：
+            // GONE 的 View 不参与测量，宽高为 0，
+            // ExoPlayer 拿到 0x0 的 Surface 后只输出音频、丢弃画面
+            // （表现为「有声音没图像」）。PhotoViewer 同样用 INVISIBLE。
+            textureView.setVisibility(View.INVISIBLE);
             bottomScrim.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
             centerButton.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
             controlBar.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
@@ -809,9 +852,9 @@ public class VideoFeedActivity extends BaseFragment {
             bottomScrim.setAlpha(1f);
             updatePlayButton();
 
-            if (isVideoPage) {
-                prepareVideo();
-            }
+            // 这里不再直接 prepareVideo()：
+            // 绑定发生在预加载阶段，此时页面多半还没激活。
+            // 真正的加载交给 setActive(true)，避免每一页都建播放器。
         }
 
         private void prepareVideo() {
@@ -819,11 +862,17 @@ public class VideoFeedActivity extends BaseFragment {
                 return;
             }
             errorContainer.setVisibility(View.GONE);
-            bufferView.setVisibility(firstFrameRendered ? View.GONE : View.VISIBLE);
             try {
                 ensurePlayer();
                 player.setMute(muted);
-                player.preparePlayer(Uri.parse(item.playbackUrl()), "other");
+                final String url = item.playbackUrl();
+                // 同一页面反复 setActive 时不要重新加载媒体源，
+                // 否则来回滑动会把播放进度重置到 0。
+                if (!url.equals(preparedUrl)) {
+                    preparedUrl = url;
+                    bufferView.setVisibility(View.VISIBLE);
+                    player.preparePlayer(Uri.parse(url), "other");
+                }
                 if (active) {
                     player.play();
                     startProgressUpdates();
@@ -840,7 +889,10 @@ public class VideoFeedActivity extends BaseFragment {
             if (player != null) {
                 return;
             }
-            player = new VideoPlayer(false, false);
+            // pauseOther 必须为 true（内置默认）：
+            // 它让 VideoPlayer 在新实例创建时自动暂停其它所有播放器，
+            // 是「退出后仍在出声 / 两个视频同时响」的最后一道保障。
+            player = new VideoPlayer();
             player.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
                 @Override
                 public void onStateChanged(boolean playWhenReady, int playbackState) {
@@ -894,6 +946,9 @@ public class VideoFeedActivity extends BaseFragment {
             seekbarView.invalidate();
             timeView.setText("0:00 / 0:00");
             showControls();
+            // 重试必须强制重新加载：preparedUrl 与当前地址相同会被跳过
+            preparedUrl = null;
+            firstFrameRendered = false;
             prepareVideo();
         }
 
@@ -1034,6 +1089,14 @@ public class VideoFeedActivity extends BaseFragment {
                 return;
             }
             active = value;
+            if (value) {
+                // 激活时才创建播放器并加载媒体源。
+                // 预加载的相邻页如果也 prepare，会各自占用一个 ExoPlayer
+                // 与 MediaCodec，不仅浪费，还会跟当前页抢音频焦点。
+                if (isVideoPage) {
+                    prepareVideo();
+                }
+            }
             if (player == null) {
                 return;
             }
@@ -1055,6 +1118,9 @@ public class VideoFeedActivity extends BaseFragment {
                 player.releasePlayer(false);
                 player = null;
             }
+            // 播放器已销毁，之前的媒体源不再有效
+            preparedUrl = null;
+            firstFrameRendered = false;
         }
 
         private void clampAndApply() {

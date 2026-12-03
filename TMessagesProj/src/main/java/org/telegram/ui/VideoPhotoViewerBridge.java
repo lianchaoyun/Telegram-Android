@@ -73,7 +73,7 @@ public final class VideoPhotoViewerBridge {
                     object = buildPhotoObject(account, file, url);
                 } else {
                     // 视频不落盘：ExoPlayer 直接拉流
-                    object = buildStreamVideoObject(account, url, title, null);
+                    object = buildStreamVideoObject(account, url, title);
                 }
 
                 AndroidUtilities.runOnUIThread(() -> {
@@ -419,6 +419,9 @@ public final class VideoPhotoViewerBridge {
         // 是否已经打开过播放器：第一条下完就打开，之后的条目追加进去
         final boolean[] opened = {false};
         final ArrayList<MessageObject> messages = new ArrayList<>();
+        // 滑到末尾时继续加载的后续条目区间
+        final int[] cursor = {end};
+        final boolean[] loadingMore = {false};
 
         final PhotoViewer.EmptyPhotoViewerProvider provider =
                 new PhotoViewer.EmptyPhotoViewerProvider() {
@@ -432,63 +435,185 @@ public final class VideoPhotoViewerBridge {
 
                     @Override
                     public int getTotalImageCount() {
-                        return loadedCount.get();
+                        // 报告总量。PhotoViewer 滑到接近末尾时会回调
+                        // loadMore()，这个值必须大于已加载数，
+                        // 否则它认为已经到底，不会再加载后续条目。
+                        return snapshot.size();
                     }
 
                     @Override
                     public boolean loadMore() {
-                        // 一律返回 true：后续条目由后台下载线程追加，
-                        // 返回 false 会让 PhotoViewer 自己去请求服务器。
+                        // 一律返回 true：返回 false 会让 PhotoViewer 自己去
+                        // 请求 MediaDataController，对我们的伪造 message 无效。
+                        if (loadingMore[0] || cursor[0] >= snapshot.size()) {
+                            return true;
+                        }
+                        loadingMore[0] = true;
+                        final int from = cursor[0];
+                        final int to = Math.min(snapshot.size(), from + 5);
+                        Utilities.globalQueue.postRunnable(() -> {
+                            final ArrayList<MessageObject> more = new ArrayList<>();
+                            for (int i = from; i < to; i++) {
+                                final MessageObject ready = prepareItem(
+                                        account, snapshot.get(i), callback);
+                                if (ready != null) {
+                                    more.add(ready);
+                                }
+                            }
+                            cursor[0] = to;
+                            loadingMore[0] = false;
+                            if (!more.isEmpty()) {
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    loadedCount.addAndGet(more.size());
+                                    appendToViewer(more);
+                                });
+                            }
+                        });
                         return true;
                     }
                 };
 
         Utilities.globalQueue.postRunnable(() -> {
-            for (int i = start; i < end; i++) {
-                final org.telegram.messenger.YunVideoApi.Item item =
-                        snapshot.get(i);
-                callback.onProgress("准备 " + (i - start + 1) + "/"
-                                    + (end - start));
-                final MessageObject object;
-                try {
-                    if (item.isImage()) {
-                        // 图片很小（0.1~2MB），落盘后由 PhotoViewer 直接显示
-                        final File file = download(item.playbackUrl(), false,
-                                                   callback);
-                        object = buildPhotoObject(account, file,
-                                                  item.playbackUrl());
-                    } else {
-                        // 视频不落盘：ExoPlayer 直接拉流，秒开且能拖进度
-                        object = buildStreamVideoObject(account,
-                                                       item.playbackUrl(),
-                                                       item.title,
-                                                       item.coverUrl);
+            // 并行准备整批。视频只构造对象（不读元数据、不下载），
+            // 图片和封面要下载但都很小，并行后总耗时约等于最慢的一条。
+            final java.util.concurrent.ExecutorService pool =
+                    java.util.concurrent.Executors.newFixedThreadPool(
+                            Math.min(4, Math.max(1, end - start)));
+            final java.util.List<java.util.concurrent.Future<MessageObject>>
+                    futures = new java.util.ArrayList<>();
+            final ArrayList<org.telegram.messenger.YunVideoApi.Item>
+                    preparedItems = new ArrayList<>();
+            try {
+                for (int i = start; i < end; i++) {
+                    final org.telegram.messenger.YunVideoApi.Item item =
+                            snapshot.get(i);
+                    futures.add(pool.submit(() -> prepareItem(account, item, callback)));
+                }
+                for (int i = 0; i < futures.size(); i++) {
+                    try {
+                        final MessageObject ready = futures.get(i).get();
+                        if (ready != null) {
+                            messages.add(ready);
+                            preparedItems.add(snapshot.get(start + i));
+                        }
+                    } catch (Throwable e) {
+                        FileLog.e(e);
                     }
-                } catch (Throwable e) {
-                    FileLog.e(e);
+                }
+            } finally {
+                pool.shutdown();
+            }
+
+            if (messages.isEmpty()) {
+                AndroidUtilities.runOnUIThread(
+                        () -> callback.onError("没有可用媒体（全部准备失败）"));
+                return;
+            }
+
+            loadedCount.set(messages.size());
+
+            // 必须一次把整批交给播放器。
+            // PhotoViewer 用 endReached[0] = imagesArr.size() == totalImagesCount
+            // 判断是否到头，只传一条的话 totalImagesCount 就是 1，
+            // endReached 直接为 true，左右滑会被锁死。
+            AndroidUtilities.runOnUIThread(
+                    () -> openViewer(fragment, messages, provider, callback));
+
+            // 视频元数据（宽高/时长）在后台补：MediaMetadataRetriever 只读
+            // 文件头的 moov box，不下载整个文件，不影响打开速度。
+            for (int i = 0; i < messages.size(); i++) {
+                final MessageObject message = messages.get(i);
+                final org.telegram.messenger.YunVideoApi.Item item =
+                        preparedItems.get(i);
+                if (item.isImage()) {
                     continue;
                 }
-                final MessageObject ready = object;
-                // 每下完一条就交给播放器：第一条立即打开，
-                // 之后的条目追加进数据源。用户不用等 5 条全部下完。
-                AndroidUtilities.runOnUIThread(() -> {
-                    loadedCount.incrementAndGet();
-                    if (!opened[0]) {
-                        opened[0] = true;
-                        messages.add(ready);
-                        openViewer(fragment, messages, provider, callback);
-                    } else {
-                        final ArrayList<MessageObject> more = new ArrayList<>();
-                        more.add(ready);
-                        appendToViewer(more);
-                    }
-                });
-            }
-            if (!opened[0]) {
-                AndroidUtilities.runOnUIThread(
-                        () -> callback.onError("没有可用媒体（全部下载失败）"));
+                Utilities.globalQueue.postRunnable(
+                        () -> fillRemoteMetadata(message, item.playbackUrl()));
             }
         });
+    }
+
+    /**
+     * 准备一条媒体。
+     * 图片：下载后落盘（体积很小，0.1~2MB）。
+     * 视频：只构造对象，不下载、不读元数据，所以是瞬时的；
+     * 封面同步下载（几十 KB），保证 document.localPath 有值 ——
+     * 否则 FileLoader 会去 Telegram 下载这个伪造的 document。
+     */
+    private static MessageObject prepareItem(int account,
+                                             org.telegram.messenger.YunVideoApi.Item item,
+                                             Callback callback) {
+        try {
+            if (item.isImage()) {
+                final File file = download(item.playbackUrl(), true, callback);
+                return buildPhotoObject(account, file, item.playbackUrl());
+            }
+            final MessageObject message = buildStreamVideoObject(account,
+                    item.playbackUrl(), item.title);
+            attachCover(account, message, item.coverUrl);
+            return message;
+        } catch (Throwable e) {
+            FileLog.e(e);
+            return null;
+        }
+    }
+
+    /** 下载封面并挂到 document 上。 */
+    private static void attachCover(int account, MessageObject message,
+                                    String coverUrl) {
+        if (message == null || TextUtils.isEmpty(coverUrl)) {
+            return;
+        }
+        try {
+            final File cover = download(coverUrl, true, new Callback() {
+                @Override
+                public void onProgress(String text) {
+                }
+
+                @Override
+                public void onStatus(String text) {
+                }
+
+                @Override
+                public void onError(String text) {
+                }
+            });
+            if (cover == null || !cover.exists() || cover.length() == 0) {
+                return;
+            }
+            final TLRPC.Document document = message.getDocument();
+            if (document == null) {
+                return;
+            }
+            document.localPath = cover.getAbsolutePath();
+            FileLoader.getInstance(account).setLocalPathTo(
+                    document, cover.getAbsolutePath());
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
+    }
+
+    /** 后台补视频的宽高与时长。 */
+    private static void fillRemoteMetadata(MessageObject message, String url) {
+        try {
+            final int[] meta = readRemoteMetadata(url);
+            final TLRPC.Document document = message.getDocument();
+            if (document == null) {
+                return;
+            }
+            for (TLRPC.DocumentAttribute attribute : document.attributes) {
+                if (attribute instanceof TLRPC.TL_documentAttributeVideo) {
+                    final TLRPC.TL_documentAttributeVideo video =
+                            (TLRPC.TL_documentAttributeVideo) attribute;
+                    video.w = meta[0];
+                    video.h = meta[1];
+                    video.duration = meta[2];
+                }
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
     }
 
     /** 打开内置播放器。 */
@@ -569,6 +694,16 @@ public final class VideoPhotoViewerBridge {
             return false;
         }
         final int account = UserConfig.selectedAccount;
+        // 让用户知道发生了什么，别以为卡住了
+        AndroidUtilities.runOnUIThread(() -> {
+            try {
+                android.widget.Toast.makeText(
+                        ApplicationLoader.applicationContext,
+                        "流式播放失败，正在下载完整文件…",
+                        android.widget.Toast.LENGTH_LONG).show();
+            } catch (Throwable ignore) {
+            }
+        });
         Utilities.globalQueue.postRunnable(() -> {
             try {
                 final File file = download(url, false, new Callback() {
@@ -640,16 +775,12 @@ public final class VideoPhotoViewerBridge {
      * 构造一个「不落盘」的视频消息对象。
      * 播放由 ExoPlayer 直接拉流完成：秒开、可拖进度、零缓存占用。
      *
-     * @param coverUrl 封面地址。用来给 document 挂一个真实存在的本地文件，
-     *                 否则 FileLoader 会尝试去 Telegram 下载这个伪造的
-     *                 document，失败后发 filePreparingFailed，
-     *                 而那条路径会用 null 的播放地址重置播放器，
-     *                 直接报「无法打开该视频」。
+     * 这里不做任何网络操作 —— 宽高先用保守比例占位，随后由
+     * fillRemoteMetadata 在后台补上；封面由 attachCover 单独处理。
      */
     private static MessageObject buildStreamVideoObject(int account, String url,
-                                                        String title,
-                                                        String coverUrl) {
-        final int[] meta = readRemoteMetadata(url);
+                                                        String title) {
+        final int[] meta = {720, 1280, 0};
 
         final TLRPC.TL_document document = new TLRPC.TL_document();
         document.id = 8_000_000_000_000L + Math.abs(url.hashCode());
@@ -660,34 +791,6 @@ public final class VideoPhotoViewerBridge {
         // 播放地址放在 file_reference 里
         document.file_reference = (STREAM_TAG + url).getBytes(
                 java.nio.charset.StandardCharsets.UTF_8);
-
-        // 挂一个真实存在的本地文件（封面图）：
-        // 1) FileLoader 看到 localPath 存在就不会再去下载这个伪造 document；
-        // 2) ImageReceiver 用它当预览帧，播放前不再黑屏。
-        if (!TextUtils.isEmpty(coverUrl)) {
-            try {
-                final File cover = download(coverUrl, true, new Callback() {
-                    @Override
-                    public void onProgress(String text) {
-                    }
-
-                    @Override
-                    public void onStatus(String text) {
-                    }
-
-                    @Override
-                    public void onError(String text) {
-                    }
-                });
-                if (cover != null && cover.exists() && cover.length() > 0) {
-                    document.localPath = cover.getAbsolutePath();
-                    FileLoader.getInstance(account).setLocalPathTo(
-                            document, cover.getAbsolutePath());
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            }
-        }
 
         final TLRPC.TL_documentAttributeVideo video =
                 new TLRPC.TL_documentAttributeVideo();
@@ -738,7 +841,10 @@ public final class VideoPhotoViewerBridge {
 
         final TLRPC.TL_message message = new TLRPC.TL_message();
         final int now = (int) (System.currentTimeMillis() / 1000);
-        message.id = now;
+        // id 必须唯一：PhotoViewer 内部用 message.id 做 key
+        // （imagesByIds、已播放位置等），同一秒构造的多条消息
+        // 如果 id 相同会互相覆盖，导致翻页取到错误的条目。
+        message.id = (int) (System.nanoTime() & 0x7FFFFFFFL);
         message.date = now;
         message.flags |= TLRPC.MESSAGE_FLAG_HAS_MEDIA;
         message.media = new TLRPC.TL_messageMediaPhoto();
@@ -781,7 +887,10 @@ public final class VideoPhotoViewerBridge {
                                                     TLRPC.TL_document document) {
         final TLRPC.TL_message message = new TLRPC.TL_message();
         final int now = (int) (System.currentTimeMillis() / 1000);
-        message.id = now;
+        // id 必须唯一：PhotoViewer 内部用 message.id 做 key
+        // （imagesByIds、已播放位置等），同一秒构造的多条消息
+        // 如果 id 相同会互相覆盖，导致翻页取到错误的条目。
+        message.id = (int) (System.nanoTime() & 0x7FFFFFFFL);
         message.date = now;
         message.flags |= TLRPC.MESSAGE_FLAG_HAS_MEDIA;
         message.media = new TLRPC.TL_messageMediaDocument();

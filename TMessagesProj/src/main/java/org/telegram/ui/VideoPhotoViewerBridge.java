@@ -409,6 +409,11 @@ public final class VideoPhotoViewerBridge {
                         callback.onError("no activity to host PhotoViewer");
                         return;
                     }
+                    // 滑到接近末尾时 PhotoViewer 会回调 loadMore()，
+                    // 在这里继续下载后续条目并追加进去，实现无限滑。
+                    final int[] cursor = {end};
+                    final boolean[] loadingMore = {false};
+
                     final PhotoViewer.EmptyPhotoViewerProvider provider =
                             new PhotoViewer.EmptyPhotoViewerProvider() {
                                 @Override
@@ -417,6 +422,66 @@ public final class VideoPhotoViewerBridge {
                                     if (onClosed != null) {
                                         onClosed.run();
                                     }
+                                }
+
+                                @Override
+                                public int getTotalImageCount() {
+                                    // 告诉播放器「总共还有这么多」，否则它
+                                    // 认为已经到底，不会回调 loadMore()
+                                    return snapshot.size();
+                                }
+
+                                @Override
+                                public boolean loadMore() {
+                                    if (loadingMore[0]
+                                            || cursor[0] >= snapshot.size()) {
+                                        return false;
+                                    }
+                                    loadingMore[0] = true;
+                                    final int from = cursor[0];
+                                    final int to = Math.min(snapshot.size(),
+                                                            from + 5);
+                                    Utilities.globalQueue.postRunnable(() -> {
+                                        final ArrayList<MessageObject> more =
+                                                new ArrayList<>();
+                                        for (int i = from; i < to; i++) {
+                                            final org.telegram.messenger
+                                                    .YunVideoApi.Item item =
+                                                    snapshot.get(i);
+                                            try {
+                                                final File file = download(
+                                                        item.playbackUrl(),
+                                                        item.isImage(),
+                                                        new Callback() {
+                                                            @Override
+                                                            public void onStatus(
+                                                                    String text) {
+                                                            }
+
+                                                            @Override
+                                                            public void onError(
+                                                                    String text) {
+                                                            }
+                                                        });
+                                                more.add(item.isImage()
+                                                        ? buildPhotoObject(
+                                                                account, file,
+                                                                item.playbackUrl())
+                                                        : buildVideoObject(
+                                                                account, file,
+                                                                item.title));
+                                            } catch (Throwable e) {
+                                                FileLog.e(e);
+                                            }
+                                        }
+                                        cursor[0] = to;
+                                        loadingMore[0] = false;
+                                        if (!more.isEmpty()) {
+                                            AndroidUtilities.runOnUIThread(
+                                                    () -> appendToViewer(more));
+                                        }
+                                    });
+                                    return true;
                                 }
                             };
                     final boolean opened = PhotoViewer.getInstance().openPhoto(
@@ -433,6 +498,37 @@ public final class VideoPhotoViewerBridge {
                 }
             });
         });
+    }
+
+    /**
+     * 把新条目追加进 PhotoViewer 的数据源并刷新。
+     * PhotoViewer 没有公开的追加接口，但它的数据源是
+     * ArrayList<MessageObject> imagesArr（final 字段，可直接 addAll），
+     * 追加后调用私有的 setImages() 重建适配器即可。
+     */
+    @SuppressWarnings("unchecked")
+    private static void appendToViewer(ArrayList<MessageObject> more) {
+        if (more == null || more.isEmpty()) {
+            return;
+        }
+        try {
+            final PhotoViewer viewer = PhotoViewer.getInstance();
+            final java.lang.reflect.Field field =
+                    PhotoViewer.class.getDeclaredField("imagesArr");
+            field.setAccessible(true);
+            final Object value = field.get(viewer);
+            if (!(value instanceof ArrayList)) {
+                return;
+            }
+            ((ArrayList<Object>) value).addAll(more);
+
+            final java.lang.reflect.Method setImages =
+                    PhotoViewer.class.getDeclaredMethod("setImages");
+            setImages.setAccessible(true);
+            setImages.invoke(viewer);
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
     }
 
     /** 视频：构造 TL_document 并绑定本地路径，返回可直接播放的消息对象。 */

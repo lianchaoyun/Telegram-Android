@@ -66,6 +66,23 @@ public class VideoFeedActivity extends BaseFragment {
         seed = args != null ? args.getInt("seed", 0) : 0;
         startIndex = args != null ? args.getInt("startIndex", 0) : 0;
         nextPage = args != null ? args.getInt("nextPage", 0) : 0;
+        // 挑选页会把「点的那一批」连同索引一起传进来。
+        // 必须沿用这份数据，否则重新拉取会得到另一批内容，
+        // 索引相同但条目不同 —— 表现就是「点开 A 却在播 B」。
+        final String itemsJson = args != null ? args.getString("items", null) : null;
+        if (!TextUtils.isEmpty(itemsJson)) {
+            try {
+                final org.json.JSONArray array = new org.json.JSONArray(itemsJson);
+                for (int i = 0; i < array.length(); i++) {
+                    final org.json.JSONObject object = array.optJSONObject(i);
+                    if (object != null) {
+                        items.add(YunVideoApi.Item.fromJson(object));
+                    }
+                }
+            } catch (Throwable ignore) {
+                // 解析失败就退回重新拉取
+            }
+        }
     }
 
     @Override
@@ -123,7 +140,14 @@ public class VideoFeedActivity extends BaseFragment {
                 Gravity.CENTER, 32, 0, 32, 0));
 
         fragmentView = container;
-        loadAndOpen();
+        if (!items.isEmpty()) {
+            // 挑选页已经给了数据，直接用，不再重新拉取
+            AndroidUtilities.runOnUIThread(
+                    () -> openInPhotoViewer(startIndex > 0 && startIndex < items.size()
+                            ? startIndex : 0), 100);
+        } else {
+            loadAndOpen();
+        }
         return fragmentView;
     }
 

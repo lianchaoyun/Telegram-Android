@@ -82,19 +82,21 @@ public final class VideoPhotoViewerBridge {
                             callback.onError("no activity to host PhotoViewer");
                             return;
                         }
-                        final ArrayList<Object> list = new ArrayList<>();
-                        list.add(object);
-                        // 第三个参数不能传 SELECT_TYPE_NO_SELECT：
-                        // 它等于 -1，会让 PhotoViewer.onPhotoShow 走进
-                        // 「sendPhotoType == SELECT_TYPE_NO_SELECT」分支，
-                        // 把列表元素强转成 MediaController.PhotoEntry，
-                        // 抛 MessageObject cannot be cast to PhotoEntry。
-                        // 传 0（普通模式）可避开该分支。
-                        PhotoViewer.getInstance().openPhotoForSelect(
-                                list, 0, 0, false,
+
+                        // 必须用 openPhoto(MessageObject, ...) 这个重载。
+                        // openPhotoForSelect 是给相册/选择器用的，它内部调用
+                        // openPhoto(null, ...)，messageObject 恒为 null，
+                        // PhotoViewer 会当成「本地选中的媒体」处理：
+                        // 既不会自动播放视频，还会显示裁剪/画笔等编辑工具栏。
+                        final boolean opened = PhotoViewer.getInstance().openPhoto(
+                                object, object.getDialogId(), 0, 0,
                                 new PhotoViewer.EmptyPhotoViewerProvider() {
-                                }, null);
-                        callback.onStatus("已交给 PhotoViewer");
+                                }, true);
+                        if (opened) {
+                            callback.onStatus("已交给 PhotoViewer");
+                        } else {
+                            callback.onError("PhotoViewer 拒绝打开（openPhoto 返回 false）");
+                        }
                     } catch (Throwable e) {
                         FileLog.e(e);
                         callback.onError("open: " + describe(e));

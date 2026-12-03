@@ -367,47 +367,66 @@ public class VideoFeedActivity extends BaseFragment {
         }
     }
 
+    /** PhotoViewer 验证是否正在进行，避免重复点击叠出多个任务。 */
+    private boolean pvBusy;
+
     /** 验证入口：把当前视频包装成 TL 对象交给内置 PhotoViewer。 */
     private void openInPhotoViewer() {
-        if (activeItem == null) {
+        if (activeItem == null || pvBusy) {
             return;
         }
+        pvBusy = true;
         VideoPhotoViewerBridge.open(this, activeItem.playbackUrl(),
                 activeItem.title, new VideoPhotoViewerBridge.Callback() {
                     @Override
+                    public void onProgress(String text) {
+                        // 进度高频回调，只能 Toast，不能弹框
+                        showShortToast(text);
+                    }
+
+                    @Override
                     public void onStatus(String text) {
-                        showToast(text);
+                        pvBusy = false;
+                        showShortToast(text);
                     }
 
                     @Override
                     public void onError(String text) {
-                        showToast("PV 失败: " + text);
+                        pvBusy = false;
+                        showLongMessage("原版播放器", "失败: " + text);
                     }
                 });
     }
 
     private void verifyPhotoViewerData() {
-        if (activeItem == null) {
+        if (activeItem == null || pvBusy) {
             return;
         }
+        pvBusy = true;
         VideoPhotoViewerBridge.verify(activeItem.playbackUrl(), activeItem.title,
                 new VideoPhotoViewerBridge.Callback() {
                     @Override
+                    public void onProgress(String text) {
+                        showShortToast(text);
+                    }
+
+                    @Override
                     public void onStatus(String text) {
+                        pvBusy = false;
                         showLongMessage("数据准备验证", text);
                     }
 
                     @Override
                     public void onError(String text) {
+                        pvBusy = false;
                         showLongMessage("数据准备验证", "失败: " + text);
                     }
                 });
     }
 
-    /** 长文本用对话框展示，便于截图反馈；短文本走 Toast。 */
-    private void showToast(String text) {
-        if (text != null && (text.indexOf('\n') >= 0 || text.length() > 40)) {
-            showLongMessage("提示", text);
+    /** 强制走 Toast，用于高频进度回调。 */
+    private void showShortToast(String text) {
+        if (text == null) {
             return;
         }
         AndroidUtilities.runOnUIThread(() -> {

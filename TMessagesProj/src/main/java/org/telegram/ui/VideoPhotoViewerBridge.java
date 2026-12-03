@@ -36,7 +36,16 @@ import java.util.Locale;
 public final class VideoPhotoViewerBridge {
 
     public interface Callback {
+        /**
+         * 中间进度（下载百分比等）。会被高频调用，
+         * 界面层只能用来更新提示条，绝不能用它弹对话框。
+         */
+        default void onProgress(String text) {
+        }
+
+        /** 最终结果，只会调用一次。 */
         void onStatus(String text);
+
         void onError(String text);
     }
 
@@ -50,7 +59,7 @@ public final class VideoPhotoViewerBridge {
             return;
         }
         final int account = UserConfig.selectedAccount;
-        callback.onStatus("下载视频…");
+        callback.onProgress("下载视频…");
         Utilities.globalQueue.postRunnable(() -> {
             try {
                 final File file = download(url, callback);
@@ -100,7 +109,7 @@ public final class VideoPhotoViewerBridge {
      */
     public static void verify(String url, String title, Callback callback) {
         final int account = UserConfig.selectedAccount;
-        callback.onStatus("验证中…");
+        callback.onProgress("验证中…");
         Utilities.globalQueue.postRunnable(() -> {
             final StringBuilder report = new StringBuilder();
             try {
@@ -185,7 +194,7 @@ public final class VideoPhotoViewerBridge {
             final int total = connection.getContentLength();
             // 已有的同名缓存直接复用，避免每次验证都重新下载
             if (target.exists() && total > 0 && target.length() == total) {
-                callback.onStatus("命中缓存");
+                callback.onProgress("命中缓存");
                 return target;
             }
 
@@ -205,7 +214,7 @@ public final class VideoPhotoViewerBridge {
                             lastPercent = percent;
                             final int shown = percent;
                             AndroidUtilities.runOnUIThread(
-                                    () -> callback.onStatus("下载 " + shown + "%"));
+                                    () -> callback.onProgress("下载 " + shown + "%"));
                         }
                     }
                 }

@@ -44,7 +44,7 @@ import org.telegram.ui.Components.FragmentContextView;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
-import org.telegram.ui.Components.ScrollSlidingTextTabStrip;
+import org.telegram.ui.Components.PillTabsLayout;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -80,7 +80,7 @@ public class MusicActivity extends BaseFragment implements NotificationCenter.No
 
     private RecyclerListView listView;
     private Adapter adapter;
-    private ScrollSlidingTextTabStrip tabsStrip;
+    private PillTabsLayout tabsStrip;
     private TextView emptyView;
     private ActionBarMenuItem menuItem;
     private ActionBarMenuItem searchItem;
@@ -239,20 +239,12 @@ public class MusicActivity extends BaseFragment implements NotificationCenter.No
         root.setOrientation(LinearLayout.VERTICAL);
         container.addView(root, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
-        tabsStrip = new ScrollSlidingTextTabStrip(context, resourceProvider);
-        tabsStrip.setColors(Theme.key_profile_tabSelectedLine, Theme.key_profile_tabSelectedText,
-                Theme.key_profile_tabText, Theme.key_profile_tabSelector);
-        tabsStrip.setUseMinimalWidth(true);
-        tabsStrip.animationDuration = 320;
-        tabsStrip.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-        tabsStrip.setDelegate(new ScrollSlidingTextTabStrip.ScrollSlidingTabStripDelegate() {
+        // 分类 tab 用圆角药丸样式，视觉对齐聊天页顶部的搜索分类 tab
+        tabsStrip = new PillTabsLayout(context, resourceProvider);
+        tabsStrip.setDelegate(new PillTabsLayout.Delegate() {
             @Override
-            public void onPageSelected(int id, boolean forward) {
-                onTabSelected(id);
-            }
-
-            @Override
-            public void onPageScrolled(float progress) {
+            public void onTabSelected(int id) {
+                MusicActivity.this.onTabSelected(id);
             }
 
             @Override

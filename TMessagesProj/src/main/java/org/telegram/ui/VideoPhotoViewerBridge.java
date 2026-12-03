@@ -371,133 +371,106 @@ public final class VideoPhotoViewerBridge {
         final ArrayList<org.telegram.messenger.YunVideoApi.Item> snapshot =
                 new ArrayList<>(items);
 
+        // 已加载条数：PhotoViewer 用它判断「还有没有更多」。
+        // 只报告真实已加载的数量，多报会让 PhotoViewer 自己去走
+        // Telegram 的 MediaDataController 网络加载，对我们的假 document 无效。
+        final java.util.concurrent.atomic.AtomicInteger loadedCount =
+                new java.util.concurrent.atomic.AtomicInteger(0);
+        // 是否已经打开过播放器：第一条下完就打开，之后的条目追加进去
+        final boolean[] opened = {false};
+        final ArrayList<MessageObject> messages = new ArrayList<>();
+
+        final PhotoViewer.EmptyPhotoViewerProvider provider =
+                new PhotoViewer.EmptyPhotoViewerProvider() {
+                    @Override
+                    public void onClose() {
+                        super.onClose();
+                        if (onClosed != null) {
+                            onClosed.run();
+                        }
+                    }
+
+                    @Override
+                    public int getTotalImageCount() {
+                        return loadedCount.get();
+                    }
+
+                    @Override
+                    public boolean loadMore() {
+                        // 一律返回 true：后续条目由后台下载线程追加，
+                        // 返回 false 会让 PhotoViewer 自己去请求服务器。
+                        return true;
+                    }
+                };
+
         Utilities.globalQueue.postRunnable(() -> {
-            final ArrayList<MessageObject> messages = new ArrayList<>();
             for (int i = start; i < end; i++) {
                 final org.telegram.messenger.YunVideoApi.Item item =
                         snapshot.get(i);
                 callback.onProgress("准备 " + (i - start + 1) + "/"
                                     + (end - start));
+                final MessageObject object;
                 try {
                     final File file = download(item.playbackUrl(),
                                                item.isImage(), callback);
-                    messages.add(item.isImage()
+                    object = item.isImage()
                             ? buildPhotoObject(account, file,
                                                item.playbackUrl())
-                            : buildVideoObject(account, file, item.title));
+                            : buildVideoObject(account, file, item.title);
                 } catch (Throwable e) {
                     FileLog.e(e);
+                    continue;
                 }
+                final MessageObject ready = object;
+                // 每下完一条就交给播放器：第一条立即打开，
+                // 之后的条目追加进数据源。用户不用等 5 条全部下完。
+                AndroidUtilities.runOnUIThread(() -> {
+                    loadedCount.incrementAndGet();
+                    if (!opened[0]) {
+                        opened[0] = true;
+                        messages.add(ready);
+                        openViewer(fragment, messages, provider, callback);
+                    } else {
+                        final ArrayList<MessageObject> more = new ArrayList<>();
+                        more.add(ready);
+                        appendToViewer(more);
+                    }
+                });
             }
-
-            if (messages.isEmpty()) {
+            if (!opened[0]) {
                 AndroidUtilities.runOnUIThread(
                         () -> callback.onError("没有可用媒体（全部下载失败）"));
+            }
+        });
+    }
+
+    /** 打开内置播放器。 */
+    private static void openViewer(BaseFragment fragment,
+                                   ArrayList<MessageObject> messages,
+                                   PhotoViewer.EmptyPhotoViewerProvider provider,
+                                   Callback callback) {
+        try {
+            if (fragment != null) {
+                PhotoViewer.getInstance().setParentActivity(fragment);
+            } else if (ApplicationLoader.applicationContext
+                    instanceof android.app.Activity) {
+                PhotoViewer.getInstance().setParentActivity(
+                        (android.app.Activity) ApplicationLoader.applicationContext);
+            } else {
+                callback.onError("no activity to host PhotoViewer");
                 return;
             }
-
-            AndroidUtilities.runOnUIThread(() -> {
-                try {
-                    if (fragment != null) {
-                        PhotoViewer.getInstance().setParentActivity(fragment);
-                    } else if (ApplicationLoader.applicationContext
-                            instanceof android.app.Activity) {
-                        PhotoViewer.getInstance().setParentActivity(
-                                (android.app.Activity)
-                                        ApplicationLoader.applicationContext);
-                    } else {
-                        callback.onError("no activity to host PhotoViewer");
-                        return;
-                    }
-                    // 滑到接近末尾时 PhotoViewer 会回调 loadMore()，
-                    // 在这里继续下载后续条目并追加进去，实现无限滑。
-                    final int[] cursor = {end};
-                    final boolean[] loadingMore = {false};
-
-                    final PhotoViewer.EmptyPhotoViewerProvider provider =
-                            new PhotoViewer.EmptyPhotoViewerProvider() {
-                                @Override
-                                public void onClose() {
-                                    super.onClose();
-                                    if (onClosed != null) {
-                                        onClosed.run();
-                                    }
-                                }
-
-                                @Override
-                                public int getTotalImageCount() {
-                                    // 告诉播放器「总共还有这么多」，否则它
-                                    // 认为已经到底，不会回调 loadMore()
-                                    return snapshot.size();
-                                }
-
-                                @Override
-                                public boolean loadMore() {
-                                    if (loadingMore[0]
-                                            || cursor[0] >= snapshot.size()) {
-                                        return false;
-                                    }
-                                    loadingMore[0] = true;
-                                    final int from = cursor[0];
-                                    final int to = Math.min(snapshot.size(),
-                                                            from + 5);
-                                    Utilities.globalQueue.postRunnable(() -> {
-                                        final ArrayList<MessageObject> more =
-                                                new ArrayList<>();
-                                        for (int i = from; i < to; i++) {
-                                            final org.telegram.messenger
-                                                    .YunVideoApi.Item item =
-                                                    snapshot.get(i);
-                                            try {
-                                                final File file = download(
-                                                        item.playbackUrl(),
-                                                        item.isImage(),
-                                                        new Callback() {
-                                                            @Override
-                                                            public void onStatus(
-                                                                    String text) {
-                                                            }
-
-                                                            @Override
-                                                            public void onError(
-                                                                    String text) {
-                                                            }
-                                                        });
-                                                more.add(item.isImage()
-                                                        ? buildPhotoObject(
-                                                                account, file,
-                                                                item.playbackUrl())
-                                                        : buildVideoObject(
-                                                                account, file,
-                                                                item.title));
-                                            } catch (Throwable e) {
-                                                FileLog.e(e);
-                                            }
-                                        }
-                                        cursor[0] = to;
-                                        loadingMore[0] = false;
-                                        if (!more.isEmpty()) {
-                                            AndroidUtilities.runOnUIThread(
-                                                    () -> appendToViewer(more));
-                                        }
-                                    });
-                                    return true;
-                                }
-                            };
-                    final boolean opened = PhotoViewer.getInstance().openPhoto(
-                            messages, 0, messages.get(0).getDialogId(), 0, 0,
-                            provider);
-                    if (opened) {
-                        callback.onStatus("已打开 " + messages.size() + " 条");
-                    } else {
-                        callback.onError("PhotoViewer 拒绝打开");
-                    }
-                } catch (Throwable e) {
-                    FileLog.e(e);
-                    callback.onError("open: " + describe(e));
-                }
-            });
-        });
+            final boolean opened = PhotoViewer.getInstance().openPhoto(
+                    messages, 0, messages.get(0).getDialogId(), 0, 0, provider);
+            if (opened) {
+                callback.onStatus("已打开");
+            } else {
+                callback.onError("PhotoViewer 拒绝打开");
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+            callback.onError("open: " + describe(e));
+        }
     }
 
     /**

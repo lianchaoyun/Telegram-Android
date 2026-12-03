@@ -54,20 +54,31 @@ public final class VideoPhotoViewerBridge {
 
     public static void open(BaseFragment fragment, String url, String title,
                             Callback callback) {
+        open(fragment, url, false, title, callback);
+    }
+
+    public static void open(BaseFragment fragment, String url, boolean isImage,
+                            String title, Callback callback) {
         if (TextUtils.isEmpty(url)) {
             callback.onError("url is empty");
             return;
         }
         final int account = UserConfig.selectedAccount;
-        callback.onProgress("下载视频…");
+        callback.onProgress(isImage ? "下载图片…" : "下载视频…");
         Utilities.globalQueue.postRunnable(() -> {
             try {
-                final File file = download(url, callback);
-                final int[] meta = readMetadata(file);
-                final TLRPC.TL_document document = buildDocument(file, meta, title);
-                FileLoader.getInstance(account).setLocalPathTo(
-                        document, file.getAbsolutePath());
-                final MessageObject object = buildMessageObject(account, document);
+                final File file = download(url, isImage, callback);
+                final MessageObject object;
+                if (isImage) {
+                    object = buildPhotoObject(account, file, url);
+                } else {
+                    final int[] meta = readMetadata(file);
+                    final TLRPC.TL_document document =
+                            buildDocument(file, meta, title);
+                    FileLoader.getInstance(account).setLocalPathTo(
+                            document, file.getAbsolutePath());
+                    object = buildMessageObject(account, document);
+                }
 
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
@@ -193,13 +204,19 @@ public final class VideoPhotoViewerBridge {
     // ── 下载 ────────────────────────────────────────────────────
 
     private static File download(String url, Callback callback) throws Exception {
+        return download(url, false, callback);
+    }
+
+    private static File download(String url, boolean isImage, Callback callback)
+            throws Exception {
         final File dir = new File(
                 ApplicationLoader.applicationContext.getCacheDir(), "pvbridge");
         if (!dir.exists() && !dir.mkdirs()) {
             throw new IllegalStateException("cannot create cache dir");
         }
-        final String name = String.format(Locale.US, "v_%08x.mp4",
-                url.hashCode() & 0xffffffffL);
+        final String name = String.format(Locale.US, "%s_%08x.%s",
+                isImage ? "i" : "v", url.hashCode() & 0xffffffffL,
+                isImage ? "jpg" : "mp4");
         final File target = new File(dir, name);
 
         HttpURLConnection connection = null;
@@ -329,6 +346,76 @@ public final class VideoPhotoViewerBridge {
         document.attributes.add(filename);
 
         return document;
+    }
+
+    /** 图片：构造 TL_photo + PhotoSize，并绑定本地路径。 */
+    private static MessageObject buildPhotoObject(int account, File file,
+                                                  String url) {
+        final int[] bounds = readImageBounds(file);
+
+        final TLRPC.TL_photoSize size = new TLRPC.TL_photoSize();
+        size.type = "x";
+        size.w = bounds[0];
+        size.h = bounds[1];
+        size.size = (int) Math.min(Integer.MAX_VALUE, file.length());
+        size.location = new TLRPC.TL_fileLocationToBeDeprecated();
+        // 标记为「本地图片」：FileLoader 在 volume_id == MIN_VALUE 且
+        // local_id < 0 时会把目录算成 MEDIA_DIR_CACHE；
+        // setLocalPathTo 用的是同一段判断，两边 type 才能对上。
+        size.location.volume_id = Integer.MIN_VALUE;
+        size.location.local_id = -(1 + Math.abs(url.hashCode() % 100000));
+        size.location.dc_id = 4;
+
+        final TLRPC.TL_photo photo = new TLRPC.TL_photo();
+        photo.id = 7_000_000_000_000L + Math.abs(url.hashCode());
+        photo.access_hash = 0;
+        photo.dc_id = 4;
+        photo.date = (int) (System.currentTimeMillis() / 1000);
+        photo.file_reference = new byte[0];
+        photo.sizes.add(size);
+
+        FileLoader.getInstance(account).setLocalPathTo(
+                size, file.getAbsolutePath());
+
+        final TLRPC.TL_message message = new TLRPC.TL_message();
+        final int now = (int) (System.currentTimeMillis() / 1000);
+        message.id = now;
+        message.date = now;
+        message.flags |= TLRPC.MESSAGE_FLAG_HAS_MEDIA;
+        message.media = new TLRPC.TL_messageMediaPhoto();
+        message.media.flags |= 1;   // FLAG_0: 带 photo
+        message.media.photo = photo;
+
+        final long selfId = UserConfig.getInstance(account).getClientUserId();
+        final long peerId = selfId != 0 ? selfId : 1L;
+        message.peer_id = new TLRPC.TL_peerUser();
+        message.peer_id.user_id = peerId;
+        message.from_id = new TLRPC.TL_peerUser();
+        message.from_id.user_id = peerId;
+        message.flags |= TLRPC.MESSAGE_FLAG_HAS_FROM_ID;
+        message.dialog_id = peerId;
+        return new MessageObject(account, message, false, false);
+    }
+
+    private static int[] readImageBounds(File file) {
+        int width = 0;
+        int height = 0;
+        try {
+            final android.graphics.BitmapFactory.Options options =
+                    new android.graphics.BitmapFactory.Options();
+            options.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeFile(
+                    file.getAbsolutePath(), options);
+            width = options.outWidth;
+            height = options.outHeight;
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
+        if (width <= 0 || height <= 0) {
+            width = 1080;
+            height = 1920;
+        }
+        return new int[]{width, height};
     }
 
     private static MessageObject buildMessageObject(int account,

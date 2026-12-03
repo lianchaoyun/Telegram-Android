@@ -377,7 +377,8 @@ public class VideoFeedActivity extends BaseFragment {
         }
         pvBusy = true;
         VideoPhotoViewerBridge.open(this, activeItem.playbackUrl(),
-                activeItem.title, new VideoPhotoViewerBridge.Callback() {
+                activeItem.isImage(), activeItem.title,
+                new VideoPhotoViewerBridge.Callback() {
                     @Override
                     public void onProgress(String text) {
                         // 进度高频回调，只能 Toast，不能弹框

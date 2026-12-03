@@ -359,11 +359,13 @@ public final class VideoPhotoViewerBridge {
         size.h = bounds[1];
         size.size = (int) Math.min(Integer.MAX_VALUE, file.length());
         size.location = new TLRPC.TL_fileLocationToBeDeprecated();
-        // 标记为「本地图片」：FileLoader 在 volume_id == MIN_VALUE 且
-        // local_id < 0 时会把目录算成 MEDIA_DIR_CACHE；
-        // setLocalPathTo 用的是同一段判断，两边 type 才能对上。
-        size.location.volume_id = Integer.MIN_VALUE;
-        size.location.local_id = -(1 + Math.abs(url.hashCode() % 100000));
+        // 模拟一张「已下载的网络图片」：volume_id / local_id 都取正值，
+        // FileLoader 会把目录算成 MEDIA_DIR_IMAGE，
+        // setLocalPathTo 与 getPathToAttach(forceCache=false) 的 type 一致。
+        // （之前用 volume_id = MIN_VALUE 标记本地图片，走的是 CACHE 目录，
+        //   与 PhotoViewer 实际查询的路径对不上，所以显示不出来。）
+        size.location.volume_id = 1_000_000_000L + Math.abs(url.hashCode());
+        size.location.local_id = 1 + Math.abs(url.hashCode() % 100000);
         size.location.dc_id = 4;
 
         final TLRPC.TL_photo photo = new TLRPC.TL_photo();

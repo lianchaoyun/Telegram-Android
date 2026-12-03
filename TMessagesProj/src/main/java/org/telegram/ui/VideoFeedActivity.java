@@ -375,6 +375,9 @@ public class VideoFeedActivity extends BaseFragment {
         if (activeItem == null || pvBusy) {
             return;
         }
+        // 交给 PhotoViewer 前先停掉列表里的播放器，
+        // 否则两个播放器会同时出声。
+        pauseAllPlayers();
         pvBusy = true;
         VideoPhotoViewerBridge.open(this, activeItem.playbackUrl(),
                 activeItem.isImage(), activeItem.title,
@@ -845,14 +848,9 @@ public class VideoFeedActivity extends BaseFragment {
             gestureDetector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
                 @Override
                 public boolean onSingleTapConfirmed(MotionEvent e) {
-                    if (!isVideoPage) {
-                        return false;
-                    }
-                    if (controlsVisible) {
-                        hideControls(true);
-                    } else {
-                        showControls();
-                    }
+                    // 形态 B：单击直接交给内置 PhotoViewer 播放/查看。
+                    // 列表页只负责浏览与选片，实际播放走原版播放器。
+                    openInPhotoViewer();
                     return true;
                 }
 
@@ -1110,7 +1108,9 @@ public class VideoFeedActivity extends BaseFragment {
             errorContainer.setVisibility(View.GONE);
             try {
                 ensurePlayer();
-                player.setMute(muted);
+                // 形态 B：列表页只做静音预览，声音交给 PhotoViewer。
+                // 否则列表在播、点开又播一次，两路声音会叠在一起。
+                player.setMute(true);
                 final String url = item.playbackUrl();
                 // 同一页面反复 setActive 时不要重新加载媒体源，
                 // 否则来回滑动会把播放进度重置到 0。

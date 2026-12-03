@@ -76,6 +76,8 @@ public class VideoFeedActivity extends BaseFragment {
     private final ArrayList<YunVideoApi.Item> items = new ArrayList<>();
     /** 当前存活的页面（含已滚出屏幕但尚未被回收的），用于统一暂停/释放播放器。 */
     private final ArrayList<VideoPageView> livePages = new ArrayList<>();
+    /** updateActivePage 的固定 Runnable，配合 removeCallbacks 做去重。 */
+    private final Runnable updateActiveRunnable = this::updateActivePage;
 
     private RecyclerView listView;
     private LinearLayoutManager layoutManager;
@@ -122,6 +124,10 @@ public class VideoFeedActivity extends BaseFragment {
         actionBar.setTitleColor(Color.WHITE);
         actionBar.setItemsColor(Color.WHITE, false);
         actionBar.setTitle("视频");
+        // 显式清空 subtitle：ActionBarLayout 在 overlay 模式下会把上一个
+        // Fragment 的 subtitle 残留下来，和标题并排显示成「X 视频」。
+        actionBar.setSubtitle(null);
+        actionBar.setSubtitleColor(Color.TRANSPARENT);
         if (!hasMainTabs || pushed) {
             actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         }
@@ -207,7 +213,8 @@ public class VideoFeedActivity extends BaseFragment {
             if (startIndex > 0 && startIndex < items.size()) {
                 layoutManager.scrollToPositionWithOffset(startIndex, 0);
             }
-            listView.post(this::updateActivePage);
+            listView.removeCallbacks(updateActiveRunnable);
+            listView.post(updateActiveRunnable);
         });
     }
 
@@ -238,7 +245,8 @@ public class VideoFeedActivity extends BaseFragment {
                     if (startIndex > 0 && startIndex < items.size()) {
                         layoutManager.scrollToPositionWithOffset(startIndex, 0);
                     }
-                    listView.post(VideoFeedActivity.this::updateActivePage);
+                    listView.removeCallbacks(updateActiveRunnable);
+                    listView.post(updateActiveRunnable);
                 });
                 AndroidUtilities.runOnUIThread(this::updateActivePage, 500);
             }
@@ -323,11 +331,18 @@ public class VideoFeedActivity extends BaseFragment {
                 activeItem = items.get(position);
             }
         }
-        for (int i = 0; i < listView.getChildCount(); i++) {
-            final View child = listView.getChildAt(i);
-            if (child instanceof VideoPageView) {
-                ((VideoPageView) child).setActive(child == snap);
+        // 必须先遍历 livePages 全部停掉，而不是只看 listView 的可见子 View：
+        // 已滚出屏幕但还没被回收的页面不在 getChildAt 里，
+        // 它们的播放器会一直保持 active 并继续出声
+        // （表现为「刷了几个视频，声音还是第一个视频的」）。
+        for (int i = 0; i < livePages.size(); i++) {
+            final VideoPageView page = livePages.get(i);
+            if (page != snap) {
+                page.setActive(false);
             }
+        }
+        if (snap instanceof VideoPageView) {
+            ((VideoPageView) snap).setActive(true);
         }
     }
 
@@ -352,7 +367,8 @@ public class VideoFeedActivity extends BaseFragment {
     @Override
     public void onResume() {
         super.onResume();
-        listView.post(this::updateActivePage);
+        listView.removeCallbacks(updateActiveRunnable);
+        listView.post(updateActiveRunnable);
     }
 
     private void pauseAllPlayers() {
@@ -419,7 +435,10 @@ public class VideoFeedActivity extends BaseFragment {
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
             ((VideoPageView) holder.itemView).bind(items.get(position));
-            listView.post(VideoFeedActivity.this::updateActivePage);
+            // 去重：一次滑动会触发多次 bind，如果每次都 post，
+            // updateActivePage 会连续执行很多遍，控制层反复显隐就是闪烁来源。
+            listView.removeCallbacks(updateActiveRunnable);
+            listView.post(updateActiveRunnable);
         }
 
         @Override
@@ -617,8 +636,11 @@ public class VideoFeedActivity extends BaseFragment {
                     videoPlayerSeekBar.draw(canvas, this);
                 }
             };
+            // 左侧留出静音按钮的位置（40dp 按钮 + 8dp 左边距 + 8dp 间隙），
+            // 否则进度条从 x=0 开始绘制，会被静音按钮压住左端，看起来是重叠。
             controlBar.addView(seekbarView, LayoutHelper.createFrame(
-                    LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+                    LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT,
+                    Gravity.LEFT | Gravity.TOP, 56, 0, 0, 0));
 
             videoPlayerSeekBar = new VideoPlayerSeekBar(seekbarView);
             videoPlayerSeekBar.setHorizontalPadding(AndroidUtilities.dp(2));
@@ -794,14 +816,21 @@ public class VideoFeedActivity extends BaseFragment {
         }
 
         void bind(YunVideoApi.Item item) {
+            // 判断是不是同一个视频被重新绑定（滑走再滑回会走这里）。
+            // 同一个视频不能清 preparedUrl / firstFrameRendered，
+            // 否则会重新加载并把进度归零，画面也会因为 alpha 被重置而变黑。
+            final boolean sameItem = this.item != null && item != null
+                    && this.item.id == item.id && item.id != 0;
             if (player != null) {
                 player.pause();
             }
             stopProgressUpdates();
             this.item = item;
             active = false;
-            firstFrameRendered = false;
-            preparedUrl = null;   // 换了内容，下次激活必须重新加载
+            if (!sameItem) {
+                firstFrameRendered = false;
+                preparedUrl = null;   // 换了内容，下次激活必须重新加载
+            }
             extraScale = 1f;
             extraTx = 0f;
             extraTy = 0f;
@@ -822,20 +851,27 @@ public class VideoFeedActivity extends BaseFragment {
 
             errorContainer.setVisibility(View.GONE);
             bufferView.setVisibility(View.GONE);
-            videoCoverView.setVisibility(View.VISIBLE);
-            // 必须用 INVISIBLE 而不是 GONE：
-            // GONE 的 View 不参与测量，宽高为 0，
-            // ExoPlayer 拿到 0x0 的 Surface 后只输出音频、丢弃画面
-            // （表现为「有声音没图像」）。PhotoViewer 同样用 INVISIBLE。
-            textureView.setVisibility(View.INVISIBLE);
+            // 用 alpha 控制画面显隐，不改 visibility：
+            // 1) GONE 的 View 不参与测量，宽高为 0，ExoPlayer 拿到 0x0 的
+            //    Surface 后只输出音频（表现为「有声音没图像」）；
+            // 2) 在 INVISIBLE / VISIBLE 之间切换会触发 SurfaceTexture
+            //    重建，ExoPlayer 仍往旧 Surface 写，画面就冻在第一帧，
+            //    反复切换还会闪烁。
+            // 同一个视频被重新绑定时 firstFrameRendered 仍为 true，
+            // 这里要直接恢复可见，否则会一直透明（看起来像黑屏）。
+            textureView.setAlpha(firstFrameRendered ? 1f : 0f);
+            videoCoverView.setVisibility(firstFrameRendered ? View.GONE : View.VISIBLE);
             bottomScrim.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
             centerButton.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
             controlBar.setVisibility(isVideoPage ? View.VISIBLE : View.GONE);
 
-            videoPlayerSeekBar.setProgress(0f);
-            videoPlayerSeekBar.setBufferedProgress(0f);
-            seekbarView.invalidate();
-            timeView.setText("0:00 / 0:00");
+            // 同一个视频重新绑定时保留进度显示，只有换内容才归零
+            if (!sameItem) {
+                videoPlayerSeekBar.setProgress(0f);
+                videoPlayerSeekBar.setBufferedProgress(0f);
+                seekbarView.invalidate();
+                timeView.setText("0:00 / 0:00");
+            }
 
             titleView.setText(item.title);
             subtitleView.setText(TextUtils.isEmpty(item.group) ? "" : item.group);
@@ -872,6 +908,11 @@ public class VideoFeedActivity extends BaseFragment {
                     preparedUrl = url;
                     bufferView.setVisibility(View.VISIBLE);
                     player.preparePlayer(Uri.parse(url), "other");
+                } else if (firstFrameRendered) {
+                    // 已加载过同一地址：直接恢复画面，不要重新 prepare
+                    textureView.setAlpha(1f);
+                    videoCoverView.setVisibility(View.GONE);
+                    bufferView.setVisibility(View.GONE);
                 }
                 if (active) {
                     player.play();
@@ -930,9 +971,13 @@ public class VideoFeedActivity extends BaseFragment {
                 @Override
                 public void onRenderedFirstFrame() {
                     firstFrameRendered = true;
-                    textureView.setVisibility(View.VISIBLE);
+                    // 只调 alpha，不动 visibility —— 见 bind() 里的说明
+                    textureView.setAlpha(1f);
                     videoCoverView.setVisibility(View.GONE);
                     bufferView.setVisibility(View.GONE);
+                    // 首次出画后清掉封面缓存位图引用，避免同一页面反复绑定
+                    // 不同视频时旧封面残留在下一帧前面
+                    videoCoverView.setImageDrawable(null);
                 }
             });
             player.setTextureView(textureView);

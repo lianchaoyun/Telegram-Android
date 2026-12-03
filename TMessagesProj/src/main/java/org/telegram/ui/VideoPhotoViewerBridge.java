@@ -68,17 +68,9 @@ public final class VideoPhotoViewerBridge {
         Utilities.globalQueue.postRunnable(() -> {
             try {
                 final File file = download(url, isImage, callback);
-                final MessageObject object;
-                if (isImage) {
-                    object = buildPhotoObject(account, file, url);
-                } else {
-                    final int[] meta = readMetadata(file);
-                    final TLRPC.TL_document document =
-                            buildDocument(file, meta, title);
-                    FileLoader.getInstance(account).setLocalPathTo(
-                            document, file.getAbsolutePath());
-                    object = buildMessageObject(account, document);
-                }
+                final MessageObject object = isImage
+                        ? buildPhotoObject(account, file, url)
+                        : buildVideoObject(account, file, title);
 
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
@@ -346,6 +338,91 @@ public final class VideoPhotoViewerBridge {
         document.attributes.add(filename);
 
         return document;
+    }
+
+    /**
+     * 把列表中的若干条预下载后一次性交给 PhotoViewer，支持左右滑动切换。
+     * 只处理 [startIndex, startIndex + maxCount) 这一段：PhotoViewer 的
+     * 数据源是固定数组，没下载的条目传进去只会显示加载失败。
+     */
+    public static void openList(BaseFragment fragment,
+                                ArrayList<org.telegram.messenger.YunVideoApi.Item> items,
+                                int startIndex, int maxCount,
+                                Callback callback) {
+        if (items == null || items.isEmpty()) {
+            callback.onError("列表为空");
+            return;
+        }
+        final int account = UserConfig.selectedAccount;
+        final int start = Math.max(0, Math.min(startIndex, items.size() - 1));
+        final int count = Math.max(1, maxCount);
+        final int end = Math.min(items.size(), start + count);
+        final ArrayList<org.telegram.messenger.YunVideoApi.Item> snapshot =
+                new ArrayList<>(items);
+
+        Utilities.globalQueue.postRunnable(() -> {
+            final ArrayList<MessageObject> messages = new ArrayList<>();
+            for (int i = start; i < end; i++) {
+                final org.telegram.messenger.YunVideoApi.Item item =
+                        snapshot.get(i);
+                callback.onProgress("准备 " + (i - start + 1) + "/"
+                                    + (end - start));
+                try {
+                    final File file = download(item.playbackUrl(),
+                                               item.isImage(), callback);
+                    messages.add(item.isImage()
+                            ? buildPhotoObject(account, file,
+                                               item.playbackUrl())
+                            : buildVideoObject(account, file, item.title));
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                }
+            }
+
+            if (messages.isEmpty()) {
+                AndroidUtilities.runOnUIThread(
+                        () -> callback.onError("没有可用媒体（全部下载失败）"));
+                return;
+            }
+
+            AndroidUtilities.runOnUIThread(() -> {
+                try {
+                    if (fragment != null) {
+                        PhotoViewer.getInstance().setParentActivity(fragment);
+                    } else if (ApplicationLoader.applicationContext
+                            instanceof android.app.Activity) {
+                        PhotoViewer.getInstance().setParentActivity(
+                                (android.app.Activity)
+                                        ApplicationLoader.applicationContext);
+                    } else {
+                        callback.onError("no activity to host PhotoViewer");
+                        return;
+                    }
+                    final boolean opened = PhotoViewer.getInstance().openPhoto(
+                            messages, 0, messages.get(0).getDialogId(), 0, 0,
+                            new PhotoViewer.EmptyPhotoViewerProvider() {
+                            });
+                    if (opened) {
+                        callback.onStatus("已打开 " + messages.size() + " 条");
+                    } else {
+                        callback.onError("PhotoViewer 拒绝打开");
+                    }
+                } catch (Throwable e) {
+                    FileLog.e(e);
+                    callback.onError("open: " + describe(e));
+                }
+            });
+        });
+    }
+
+    /** 视频：构造 TL_document 并绑定本地路径，返回可直接播放的消息对象。 */
+    private static MessageObject buildVideoObject(int account, File file,
+                                                  String title) {
+        final int[] meta = readMetadata(file);
+        final TLRPC.TL_document document = buildDocument(file, meta, title);
+        FileLoader.getInstance(account).setLocalPathTo(
+                document, file.getAbsolutePath());
+        return buildMessageObject(account, document);
     }
 
     /** 图片：构造 TL_photo + PhotoSize，并绑定本地路径。 */

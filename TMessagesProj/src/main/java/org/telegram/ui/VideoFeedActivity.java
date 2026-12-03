@@ -91,6 +91,10 @@ public class VideoFeedActivity extends BaseFragment {
     private TextView emptyView;
     private ActionBarMenuItem menuItem;
     private YunVideoApi.Item activeItem;
+    /** 当前页在 items 中的位置，交给 PhotoViewer 做起始索引。 */
+    private int activeIndex;
+    /** 打开 PhotoViewer 时预下载的条数（含当前条）。 */
+    private static final int PRELOAD_COUNT = 5;
 
     public VideoFeedActivity() {
         this(null);
@@ -344,6 +348,7 @@ public class VideoFeedActivity extends BaseFragment {
             final int position = layoutManager.getPosition(snap);
             if (position >= 0 && position < items.size()) {
                 activeItem = items.get(position);
+                activeIndex = position;
             }
         }
         // 必须先遍历 livePages 全部停掉，而不是只看 listView 的可见子 View：
@@ -379,8 +384,9 @@ public class VideoFeedActivity extends BaseFragment {
         // 否则两个播放器会同时出声。
         pauseAllPlayers();
         pvBusy = true;
-        VideoPhotoViewerBridge.open(this, activeItem.playbackUrl(),
-                activeItem.isImage(), activeItem.title,
+        // 预下载当前条及后面几条，一次性交给 PhotoViewer，
+        // 这样可以像原版一样左右滑动浏览。
+        VideoPhotoViewerBridge.openList(this, items, activeIndex, PRELOAD_COUNT,
                 new VideoPhotoViewerBridge.Callback() {
                     @Override
                     public void onProgress(String text) {

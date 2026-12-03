@@ -116,11 +116,12 @@ public class CustomPreferencesActivity extends BaseFragment {
                 }
             });
         });
+        // 视频接口地址紧跟「服务器」：两者都是服务端地址配置
+        videoBaseRow = addClickableRow(context, connectCard, "视频接口地址", "短视频与图片的服务器地址", v -> showVideoBaseUrlDialog());
+        updateVideoBaseRow();
         addClickableRow(context, connectCard, "应用图标与名称", "切换桌面名称与图标", v -> {
             presentFragment(new IconNameActivity());
         });
-        videoBaseRow = addClickableRow(context, connectCard, "视频接口地址", "短视频与图片的服务器地址", v -> showVideoBaseUrlDialog());
-        updateVideoBaseRow();
         root.addView(connectCard, cardParams(12));
 
         tabsCard = createCard(context);

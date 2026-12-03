@@ -60,6 +60,8 @@ public class VideoFeedActivity extends BaseFragment {
     private static final int MENU_COPY = 4;
     /** 验证用：把当前视频交给内置 PhotoViewer 播放。 */
     private static final int MENU_PV = 5;
+    /** 验证用：只检查数据准备（下载/包装/绑定），不打开 PhotoViewer。 */
+    private static final int MENU_VERIFY = 6;
 
     private final boolean hasMainTabs;
     private final boolean pushed;
@@ -146,6 +148,7 @@ public class VideoFeedActivity extends BaseFragment {
         menuItem.addSubItem(MENU_COPY, R.drawable.msg_copy, "复制链接");
         // 验证入口：传给内置 PhotoViewer，用来确认「HTTP 视频能否复用原版播放器」
         menuItem.addSubItem(MENU_PV, R.drawable.msg_media, "用原版播放器打开");
+        menuItem.addSubItem(MENU_VERIFY, R.drawable.msg_info, "验证数据准备(不打开)");
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -165,6 +168,8 @@ public class VideoFeedActivity extends BaseFragment {
                     copyActiveLink();
                 } else if (id == MENU_PV) {
                     openInPhotoViewer();
+                } else if (id == MENU_VERIFY) {
+                    verifyPhotoViewerData();
                 }
             }
         });
@@ -381,7 +386,30 @@ public class VideoFeedActivity extends BaseFragment {
                 });
     }
 
+    private void verifyPhotoViewerData() {
+        if (activeItem == null) {
+            return;
+        }
+        VideoPhotoViewerBridge.verify(activeItem.playbackUrl(), activeItem.title,
+                new VideoPhotoViewerBridge.Callback() {
+                    @Override
+                    public void onStatus(String text) {
+                        showLongMessage("数据准备验证", text);
+                    }
+
+                    @Override
+                    public void onError(String text) {
+                        showLongMessage("数据准备验证", "失败: " + text);
+                    }
+                });
+    }
+
+    /** 长文本用对话框展示，便于截图反馈；短文本走 Toast。 */
     private void showToast(String text) {
+        if (text != null && (text.indexOf('\n') >= 0 || text.length() > 40)) {
+            showLongMessage("提示", text);
+            return;
+        }
         AndroidUtilities.runOnUIThread(() -> {
             try {
                 final Context context = getParentActivity() != null
@@ -389,6 +417,23 @@ public class VideoFeedActivity extends BaseFragment {
                         : org.telegram.messenger.ApplicationLoader.applicationContext;
                 android.widget.Toast.makeText(context, text,
                         android.widget.Toast.LENGTH_SHORT).show();
+            } catch (Throwable ignore) {
+                // 页面已销毁，忽略
+            }
+        });
+    }
+
+    private void showLongMessage(String title, String message) {
+        AndroidUtilities.runOnUIThread(() -> {
+            try {
+                final Context context = getParentActivity() != null
+                        ? getParentActivity()
+                        : org.telegram.messenger.ApplicationLoader.applicationContext;
+                new android.app.AlertDialog.Builder(context)
+                        .setTitle(title)
+                        .setMessage(message)
+                        .setPositiveButton("关闭", null)
+                        .show();
             } catch (Throwable ignore) {
                 // 页面已销毁，忽略
             }

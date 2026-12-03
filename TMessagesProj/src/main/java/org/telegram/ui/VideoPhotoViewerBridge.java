@@ -93,6 +93,56 @@ public final class VideoPhotoViewerBridge {
         });
     }
 
+    /**
+     * 只验证数据准备这一步，不打开 PhotoViewer。
+     * 用来二分定位：如果这里能拿到本地路径，说明「包装 + 绑定」没问题，
+     * 异常来自 PhotoViewer 内部；否则问题在包装层。
+     */
+    public static void verify(String url, String title, Callback callback) {
+        final int account = UserConfig.selectedAccount;
+        callback.onStatus("验证中…");
+        Utilities.globalQueue.postRunnable(() -> {
+            final StringBuilder report = new StringBuilder();
+            try {
+                final File file = download(url, callback);
+                report.append("文件: ").append(file.getName())
+                      .append(" (").append(file.length()).append(" bytes)\n");
+
+                final int[] meta = readMetadata(file);
+                report.append("宽高: ").append(meta[0]).append('x').append(meta[1])
+                      .append(", 时长: ").append(meta[2]).append("s\n");
+
+                final TLRPC.TL_document document = buildDocument(file, meta, title);
+                report.append("document.id: ").append(document.id)
+                      .append(", dc_id: ").append(document.dc_id)
+                      .append("\nmime: ").append(document.mime_type)
+                      .append(", size: ").append(document.size).append('\n');
+
+                final FileLoader loader = FileLoader.getInstance(account);
+                loader.setLocalPathTo(document, file.getAbsolutePath());
+                final File resolved = loader.getPathToAttach(document, true);
+                report.append("绑定后路径: ")
+                      .append(resolved == null ? "null" : resolved.getAbsolutePath())
+                      .append("\n路径存在: ")
+                      .append(resolved != null && resolved.exists()).append('\n');
+
+                final MessageObject object = buildMessageObject(account, document);
+                report.append("MessageObject: ").append(object == null ? "null" : "ok")
+                      .append("\nvideo 标记: ")
+                      .append(object != null && object.messageOwner != null
+                              && object.messageOwner.media != null
+                              && object.messageOwner.media.video).append('\n');
+
+                report.append("\n结论: 数据准备成功，异常应来自 PhotoViewer 内部");
+            } catch (Throwable e) {
+                FileLog.e(e);
+                report.append("\n失败: ").append(describe(e));
+            }
+            final String text = report.toString();
+            AndroidUtilities.runOnUIThread(() -> callback.onStatus(text));
+        });
+    }
+
     private static String describe(Throwable e) {
         if (e == null) {
             return "unknown";

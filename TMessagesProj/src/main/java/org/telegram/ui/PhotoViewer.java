@@ -10586,15 +10586,27 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         return;
                     }
                     FileLog.e(e);
-                    // YUNHUB_STREAM: 我们的流式视频播放失败时，改用
-                    // 「完整下载 + 本地文件播放」兜底，不再直接报错。
+                    // YUNHUB_STREAM: 我们的流式视频播放失败。
+                    // 先原样重试一次（可能是 release/重新 prepare 的瞬时竞态），
+                    // 仍然失败才降级成「完整下载 + 本地播放」。
                     if (currentMessageObject != null) {
                         final String source =
                                 getYunHubStreamSource(currentMessageObject);
-                        // 只有网络流式失败才值得兜底（本地文件播失败没法再兜）
-                        if (source != null && source.startsWith("http")
-                                && VideoPhotoViewerBridge.onStreamPlaybackFailed(
-                                        currentMessageObject, source)) {
+                        if (source != null && source.startsWith("http")) {
+                            if (yunHubRetriedIndex != currentIndex) {
+                                yunHubRetriedIndex = currentIndex;
+                                final Uri retryUri = Uri.parse(source);
+                                AndroidUtilities.runOnUIThread(() -> {
+                                    try {
+                                        preparePlayer(null, retryUri, true, false,
+                                                editState.savedFilterState, false, 0);
+                                    } catch (Throwable ignore) {
+                                    }
+                                }, 350);
+                                return;
+                            }
+                            VideoPhotoViewerBridge.onStreamPlaybackFailed(
+                                    currentMessageObject, source, e);
                             return;
                         }
                     }
@@ -16447,6 +16459,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             captionTextViewSwitcher.getNextView().setLayerType(View.LAYER_TYPE_HARDWARE, null);
         }
     }
+
+    // YUNHUB_STREAM: 已经重试过一次的条目下标，避免无限重试。
+    private int yunHubRetriedIndex = -1;
 
     /**
      * YUNHUB_STREAM: 取我们的视频播放源。

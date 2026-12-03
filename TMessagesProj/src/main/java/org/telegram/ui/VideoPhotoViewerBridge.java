@@ -549,6 +549,11 @@ public final class VideoPhotoViewerBridge {
                 final File file = download(item.playbackUrl(), true, callback);
                 return buildPhotoObject(account, file, item.playbackUrl());
             }
+            if (streamDisabled) {
+                // 流式已被判定不可用：直接下载完整文件，走原版的本地播放路径
+                final File file = download(item.playbackUrl(), false, callback);
+                return buildVideoObject(account, file, item.title);
+            }
             final MessageObject message = buildStreamVideoObject(account,
                     item.playbackUrl(), item.title);
             attachCover(account, message, item.coverUrl);
@@ -679,31 +684,45 @@ public final class VideoPhotoViewerBridge {
     // ── 流式播放失败兜底 ──────────────────────────────────────
 
     /**
+     * 流式播放是否已被判定为不可用。
+     * 一旦失败就降级成「完整下载 + 本地播放」，后续条目不再走流式，
+     * 免得每一条都先失败一次再下载。
+     */
+    public static volatile boolean streamDisabled = false;
+
+    /**
      * 流式播放失败时的兜底：把整个文件下载下来，改走本地文件播放。
      *
-     * PhotoViewer.onError 会调用这里。返回 true 表示已接管，
-     * 不再弹「无法打开该视频」。
+     * PhotoViewer.onError 会调用这里。
      */
-    public static boolean onStreamPlaybackFailed(MessageObject messageObject,
-                                                String url) {
+    public static void onStreamPlaybackFailed(MessageObject messageObject,
+                                              String url, Exception error) {
         if (messageObject == null || TextUtils.isEmpty(url)) {
-            return false;
+            return;
         }
         final TLRPC.Document document = messageObject.getDocument();
         if (document == null) {
-            return false;
+            return;
         }
+        // 降级：本次会话后续都走完整下载，不再反复尝试流式。
+        streamDisabled = true;
         final int account = UserConfig.selectedAccount;
-        // 让用户知道发生了什么，别以为卡住了
+
+        // 让用户知道发生了什么、为什么失败，别以为卡住了
+        final String detail = error == null ? ""
+                : error.getClass().getSimpleName()
+                + (TextUtils.isEmpty(error.getMessage()) ? "" : ": " + error.getMessage());
         AndroidUtilities.runOnUIThread(() -> {
             try {
                 android.widget.Toast.makeText(
                         ApplicationLoader.applicationContext,
-                        "流式播放失败，正在下载完整文件…",
+                        "流式播放失败，已改为下载完整文件"
+                                + (detail.isEmpty() ? "" : "\n" + detail),
                         android.widget.Toast.LENGTH_LONG).show();
             } catch (Throwable ignore) {
             }
         });
+
         Utilities.globalQueue.postRunnable(() -> {
             try {
                 final File file = download(url, false, new Callback() {
@@ -733,7 +752,6 @@ public final class VideoPhotoViewerBridge {
                 FileLog.e(e);
             }
         });
-        return true;
     }
 
     /** 让 PhotoViewer 重新走一次播放准备流程。 */

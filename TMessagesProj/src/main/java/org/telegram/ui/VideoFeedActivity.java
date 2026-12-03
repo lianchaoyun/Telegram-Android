@@ -502,6 +502,12 @@ public class VideoFeedActivity extends BaseFragment {
         /** 长按倍速是否生效中。 */
         private boolean speedBoosted;
 
+        /** 加载圈的延迟显示时长：低于这个时间出画就不显示，避免切页闪一下。 */
+        private static final long kBufferDelayMs = 350;
+        // 用方法引用而不是 lambda 体：bufferView 是 final 且要在构造器里赋值，
+        // 直接在字段初始化器里访问会被判定为「可能尚未初始化」。
+        private final Runnable showBufferRunnable = this::onShowBuffer;
+
         private final ScaleGestureDetector scaleDetector;
         private final GestureDetector gestureDetector;
 
@@ -884,6 +890,29 @@ public class VideoFeedActivity extends BaseFragment {
             }
         }
 
+        /**
+         * 延迟显示加载圈。
+         * 视频通常几十毫秒就出画，如果切页瞬间就显示，
+         * 每次切换都会闪一下旋转图标，观感很差。
+         */
+        private void showBufferDelayed() {
+            removeCallbacks(showBufferRunnable);
+            postDelayed(showBufferRunnable, kBufferDelayMs);
+        }
+
+        private void onShowBuffer() {
+            if (!firstFrameRendered && bufferView != null) {
+                bufferView.setVisibility(View.VISIBLE);
+            }
+        }
+
+        private void hideBuffer() {
+            removeCallbacks(showBufferRunnable);
+            if (bufferView.getVisibility() != View.GONE) {
+                bufferView.setVisibility(View.GONE);
+            }
+        }
+
         private String formatTime(long ms) {
             if (ms < 0) {
                 ms = 0;
@@ -927,7 +956,7 @@ public class VideoFeedActivity extends BaseFragment {
             imageView.setVisibility(isImagePage ? View.VISIBLE : View.GONE);
 
             errorContainer.setVisibility(View.GONE);
-            bufferView.setVisibility(View.GONE);
+            hideBuffer();
             // 用 alpha 控制画面显隐，不改 visibility：
             // 1) GONE 的 View 不参与测量，宽高为 0，ExoPlayer 拿到 0x0 的
             //    Surface 后只输出音频（表现为「有声音没图像」）；
@@ -983,13 +1012,15 @@ public class VideoFeedActivity extends BaseFragment {
                 // 否则来回滑动会把播放进度重置到 0。
                 if (!url.equals(preparedUrl)) {
                     preparedUrl = url;
-                    bufferView.setVisibility(View.VISIBLE);
+                    // 延迟显示加载圈：多数视频几十毫秒就出画，
+                    // 立即显示会让每次切页都闪一下转圈。
+                    showBufferDelayed();
                     player.preparePlayer(Uri.parse(url), "other");
                 } else if (firstFrameRendered) {
                     // 已加载过同一地址：直接恢复画面，不要重新 prepare
                     textureView.setAlpha(1f);
                     videoCoverView.setVisibility(View.GONE);
-                    bufferView.setVisibility(View.GONE);
+                    hideBuffer();
                 }
                 if (active) {
                     player.play();
@@ -1018,11 +1049,12 @@ public class VideoFeedActivity extends BaseFragment {
                         return;
                     }
                     if (playbackState == 2) {
+                        // 播放中短暂 rebuffer 不立刻显示，避免频繁闪烁
                         if (!firstFrameRendered) {
-                            bufferView.setVisibility(View.VISIBLE);
+                            showBufferDelayed();
                         }
                     } else if (playbackState == 3 || playbackState == 4) {
-                        bufferView.setVisibility(View.GONE);
+                        hideBuffer();
                     }
                     updatePlayButton();
                     if (playbackState == 3) {
@@ -1051,7 +1083,7 @@ public class VideoFeedActivity extends BaseFragment {
                     // 只调 alpha，不动 visibility —— 见 bind() 里的说明
                     textureView.setAlpha(1f);
                     videoCoverView.setVisibility(View.GONE);
-                    bufferView.setVisibility(View.GONE);
+                    hideBuffer();
                     // 首次出画后清掉封面缓存位图引用，避免同一页面反复绑定
                     // 不同视频时旧封面残留在下一帧前面
                     videoCoverView.setImageDrawable(null);
@@ -1075,7 +1107,7 @@ public class VideoFeedActivity extends BaseFragment {
         }
 
         private void showPlaybackError(Exception e) {
-            bufferView.setVisibility(View.GONE);
+            hideBuffer();
             hideControls(false);
             centerButton.setVisibility(View.GONE);
             final String detail = e == null ? "" : " (" + e.getClass().getSimpleName() + ")";
@@ -1236,6 +1268,7 @@ public class VideoFeedActivity extends BaseFragment {
         void release() {
             removeCallbacks(progressRunnable);
             removeCallbacks(hideControlsRunnable);
+            removeCallbacks(showBufferRunnable);
             if (player != null) {
                 player.releasePlayer(false);
                 player = null;

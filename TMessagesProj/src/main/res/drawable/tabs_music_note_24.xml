@@ -1,0 +1,37 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- 双八分音符：两个符头 + 两根符干 + 顶部横梁 -->
+
+    <!-- 左符头 -->
+    <path
+        android:pathData="M4.4,17.4 a2.5,2.0 0 1,0 5.0,0 a2.5,2.0 0 1,0 -5.0,0"
+        android:fillColor="#FFFFFFFF" />
+
+    <!-- 右符头 -->
+    <path
+        android:pathData="M14.6,15.4 a2.5,2.0 0 1,0 5.0,0 a2.5,2.0 0 1,0 -5.0,0"
+        android:fillColor="#FFFFFFFF" />
+
+    <!-- 左符干 -->
+    <path
+        android:pathData="M9.0,17.4 L9.0,6.8"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round" />
+
+    <!-- 右符干 -->
+    <path
+        android:pathData="M19.2,15.4 L19.2,4.8"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round" />
+
+    <!-- 顶部横梁 -->
+    <path
+        android:pathData="M9.0,7.2 L19.2,5.2 L19.2,8.0 L9.0,10.0 Z"
+        android:fillColor="#FFFFFFFF" />
+</vector>

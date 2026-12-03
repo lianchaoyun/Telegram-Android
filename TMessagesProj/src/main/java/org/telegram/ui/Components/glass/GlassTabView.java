@@ -563,6 +563,10 @@ public class GlassTabView extends FrameLayout implements MainTabsLayout.Tab, Fac
         REPLIES(R.raw.tab_reply, R.raw.tab_reply_reverse),
         WALLET(R.raw.tab_wallet, R.raw.tab_wallet_reverse),
         LINK(TabAnimationType.STATIC, R.drawable.tabs_link_24),
+        // 视频用「小电视」比相册更贴切；静态图标会被 updateColors 着色
+        VIDEO(TabAnimationType.STATIC, R.drawable.tabs_video_24),
+        // 音乐用明确的双八分音符，与视频的静态图标保持同一套风格
+        MUSIC_NOTE(TabAnimationType.STATIC, R.drawable.tabs_music_note_24),
         ARTICLE(R.raw.tab_article, R.raw.tab_article_reverse),
         GRAM(R.raw.gram, R.raw.gram_reverse),
 

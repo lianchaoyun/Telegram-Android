@@ -16417,6 +16417,39 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         }
     }
 
+    /**
+     * YUNHUB_STREAM: 从 document.file_reference 里取出我们的流式播放地址。
+     * 返回 null 表示这不是我们的消息，调用方按原逻辑处理。
+     */
+    private static String getYunHubStreamUrl(MessageObject messageObject) {
+        if (messageObject == null || messageObject.messageOwner == null) {
+            return null;
+        }
+        final TLRPC.MessageMedia media =
+                MessageObject.getMedia(messageObject.messageOwner);
+        if (!(media instanceof TLRPC.TL_messageMediaDocument)) {
+            return null;
+        }
+        final TLRPC.Document document = ((TLRPC.TL_messageMediaDocument) media).document;
+        if (document == null || document.file_reference == null
+                || document.file_reference.length == 0) {
+            return null;
+        }
+        final String tag = "yunhub-stream:";
+        final String ref;
+        try {
+            ref = new String(document.file_reference,
+                    java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Throwable e) {
+            return null;
+        }
+        if (!ref.startsWith(tag)) {
+            return null;
+        }
+        final String url = ref.substring(tag.length());
+        return url.isEmpty() ? null : url;
+    }
+
     private void checkProgress(int a, boolean scroll, boolean animated) {
         int index = currentIndex;
         if (a == 1) {
@@ -16424,6 +16457,26 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         } else if (a == 2) {
             index -= 1;
         }
+
+        // YUNHUB_STREAM: 我们的 HTTP 流式视频。
+        // 播放地址写在 document.file_reference 里（真实消息那里是服务器发的
+        // 随机字节，不可能匹配这个前缀），命中时直接把 http 地址交给
+        // ExoPlayer，由它自己发 Range 请求 —— 不落盘、不经过 FileLoader，
+        // 秒开且可以拖动进度。
+        // 这里是纯新增的提前返回，下面的原有分支一行未改，
+        // 原版播放器的行为完全不受影响。
+        if (index >= 0 && index < imagesArr.size()) {
+            final String streamUrl = getYunHubStreamUrl(imagesArr.get(index));
+            if (streamUrl != null) {
+                photoProgressViews[a].setBackgroundState(PROGRESS_NONE, animated, true);
+                if (a == 0) {
+                    preparePlayer(null, Uri.parse(streamUrl), true, false,
+                            editState.savedFilterState, false, 0);
+                }
+                return;
+            }
+        }
+
         if (currentFileNames[a] != null) {
             File f1 = null;
             File f2 = null;

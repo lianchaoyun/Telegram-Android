@@ -67,10 +67,14 @@ public final class VideoPhotoViewerBridge {
         callback.onProgress(isImage ? "下载图片…" : "下载视频…");
         Utilities.globalQueue.postRunnable(() -> {
             try {
-                final File file = download(url, isImage, callback);
-                final MessageObject object = isImage
-                        ? buildPhotoObject(account, file, url)
-                        : buildVideoObject(account, file, title);
+                final MessageObject object;
+                if (isImage) {
+                    final File file = download(url, false, callback);
+                    object = buildPhotoObject(account, file, url);
+                } else {
+                    // 视频不落盘：ExoPlayer 直接拉流
+                    object = buildStreamVideoObject(account, url, title);
+                }
 
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
@@ -294,6 +298,42 @@ public final class VideoPhotoViewerBridge {
         return new int[]{width, height, durationSec};
     }
 
+    /**
+     * 直接从 http 地址读视频元数据。
+     * MediaMetadataRetriever 内部只发 Range 请求取文件头（moov box），
+     * 不会下载整个视频，所以几百 MB 的文件也是秒回。
+     * 顺带起到「URL 可达性探测」的作用：读不到就说明地址有问题。
+     */
+    private static int[] readRemoteMetadata(String url) {
+        final MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        int width = 0;
+        int height = 0;
+        int durationSec = 0;
+        try {
+            retriever.setDataSource(url, (java.util.HashMap<String, String>) null);
+            width = parseInt(retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+            height = parseInt(retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+            final int durationMs = parseInt(retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_DURATION));
+            durationSec = Math.max(1, durationMs / 1000);
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            try {
+                retriever.release();
+            } catch (Throwable ignore) {
+                // 某些机型 release 会抛异常，忽略
+            }
+        }
+        if (width <= 0 || height <= 0) {
+            width = 720;
+            height = 1280;
+        }
+        return new int[]{width, height, durationSec};
+    }
+
     private static int parseInt(String value) {
         if (TextUtils.isEmpty(value)) {
             return 0;
@@ -411,12 +451,18 @@ public final class VideoPhotoViewerBridge {
                                     + (end - start));
                 final MessageObject object;
                 try {
-                    final File file = download(item.playbackUrl(),
-                                               item.isImage(), callback);
-                    object = item.isImage()
-                            ? buildPhotoObject(account, file,
-                                               item.playbackUrl())
-                            : buildVideoObject(account, file, item.title);
+                    if (item.isImage()) {
+                        // 图片很小（0.1~2MB），落盘后由 PhotoViewer 直接显示
+                        final File file = download(item.playbackUrl(), false,
+                                                   callback);
+                        object = buildPhotoObject(account, file,
+                                                  item.playbackUrl());
+                    } else {
+                        // 视频不落盘：ExoPlayer 直接拉流，秒开且能拖进度
+                        object = buildStreamVideoObject(account,
+                                                       item.playbackUrl(),
+                                                       item.title);
+                    }
                 } catch (Throwable e) {
                     FileLog.e(e);
                     continue;
@@ -511,6 +557,49 @@ public final class VideoPhotoViewerBridge {
         final TLRPC.TL_document document = buildDocument(file, meta, title);
         FileLoader.getInstance(account).setLocalPathTo(
                 document, file.getAbsolutePath());
+        return buildMessageObject(account, document);
+    }
+
+    /**
+     * 流式视频标记前缀。
+     *
+     * 播放地址写进 document.file_reference（真实消息那里是服务器发的
+     * 随机字节，不可能匹配这个前缀），PhotoViewer 识别后直接把
+     * http 地址交给 ExoPlayer，既不落盘也不经过 FileLoader。
+     */
+    public static final String STREAM_TAG = "yunhub-stream:";
+
+    /**
+     * 构造一个「不落盘」的视频消息对象。
+     * 播放由 ExoPlayer 直接拉流完成：秒开、可拖进度、零缓存占用。
+     */
+    private static MessageObject buildStreamVideoObject(int account, String url,
+                                                        String title) {
+        final int[] meta = readRemoteMetadata(url);
+
+        final TLRPC.TL_document document = new TLRPC.TL_document();
+        document.id = 8_000_000_000_000L + Math.abs(url.hashCode());
+        document.access_hash = 0;
+        document.dc_id = 4;
+        document.mime_type = "video/mp4";
+        document.date = (int) (System.currentTimeMillis() / 1000);
+        // 播放地址放在 file_reference 里，localPath 留空表示「没有本地文件」
+        document.file_reference = (STREAM_TAG + url).getBytes(
+                java.nio.charset.StandardCharsets.UTF_8);
+
+        final TLRPC.TL_documentAttributeVideo video =
+                new TLRPC.TL_documentAttributeVideo();
+        video.w = meta[0];
+        video.h = meta[1];
+        video.duration = meta[2];
+        video.supports_streaming = true;
+        document.attributes.add(video);
+
+        final TLRPC.TL_documentAttributeFilename filename =
+                new TLRPC.TL_documentAttributeFilename();
+        filename.file_name = TextUtils.isEmpty(title) ? "video.mp4" : title;
+        document.attributes.add(filename);
+
         return buildMessageObject(account, document);
     }
 

@@ -61,7 +61,9 @@ public class VideoPickerActivity extends BaseFragment {
     public View createView(Context context) {
         actionBar.setAllowOverlayTitle(hasMainTabs);
         actionBar.setOccupyStatusBar(true);
-        actionBar.setBackgroundColor(hasMainTabs ? Color.TRANSPARENT : Color.BLACK);
+        // 与 VideoFeedActivity 一致：overlay 模式下不能用全透明背景，
+        // 否则下一层 Fragment 的标题和菜单会透出来。
+        actionBar.setBackgroundColor(hasMainTabs ? 0xB3000000 : Color.BLACK);
         actionBar.setTitleColor(Color.WHITE);
         actionBar.setItemsColor(Color.WHITE, false);
         actionBar.setTitle(hasMainTabs ? "视频" : "列表");

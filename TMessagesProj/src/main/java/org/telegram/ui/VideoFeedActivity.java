@@ -120,7 +120,11 @@ public class VideoFeedActivity extends BaseFragment {
     public View createView(Context context) {
         actionBar.setAllowOverlayTitle(true);
         actionBar.setOccupyStatusBar(true);
-        actionBar.setBackgroundColor(Color.TRANSPARENT);
+        // 不能设成 TRANSPARENT：overlay 模式下 ActionBarLayout 会保留上一层
+        // Fragment 的 ActionBar，背景全透明时那层的标题和菜单按钮会直接透出来
+        // （表现为「能看到后面的标题和按钮」，以及标题旁边多出来的半个字）。
+        // 用半透明黑既遮挡下层，又不至于在视频上压出突兀的黑条。
+        actionBar.setBackgroundColor(0xB3000000);
         actionBar.setTitleColor(Color.WHITE);
         actionBar.setItemsColor(Color.WHITE, false);
         actionBar.setTitle("视频");
@@ -538,14 +542,16 @@ public class VideoFeedActivity extends BaseFragment {
             videoContainer.addView(textureView, LayoutHelper.createFrame(
                     LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
-            if (pushed) {
-                final View topScrim = new View(context);
-                topScrim.setBackground(new GradientDrawable(
-                        GradientDrawable.Orientation.TOP_BOTTOM,
-                        new int[]{0x99000000, 0x00000000}));
-                addView(topScrim, LayoutHelper.createFrame(
-                        LayoutHelper.MATCH_PARENT, 96, Gravity.TOP));
-            }
+            // 顶部渐变遮罩始终添加，不再只在 pushed 时加：
+            // 作为 tab 页显示时没有这层遮罩，白色标题会直接压在亮色画面上，
+            // 也会让下层 ActionBar 的内容更容易透出来。
+            final View topScrim = new View(context);
+            topScrim.setBackground(new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{0xCC000000, 0x00000000}));
+            addView(topScrim, LayoutHelper.createFrame(
+                    LayoutHelper.MATCH_PARENT,
+                    96 + AndroidUtilities.statusBarHeight, Gravity.TOP));
 
             bottomScrim = new View(context);
             bottomScrim.setBackground(new GradientDrawable(

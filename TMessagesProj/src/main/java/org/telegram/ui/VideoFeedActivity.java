@@ -58,6 +58,8 @@ public class VideoFeedActivity extends BaseFragment {
     private static final int MENU_REFRESH = 2;
     private static final int MENU_BROWSER = 3;
     private static final int MENU_COPY = 4;
+    /** 验证用：把当前视频交给内置 PhotoViewer 播放。 */
+    private static final int MENU_PV = 5;
 
     private final boolean hasMainTabs;
     private final boolean pushed;
@@ -142,6 +144,8 @@ public class VideoFeedActivity extends BaseFragment {
         }
         menuItem.addSubItem(MENU_BROWSER, R.drawable.msg_openin, "浏览器打开");
         menuItem.addSubItem(MENU_COPY, R.drawable.msg_copy, "复制链接");
+        // 验证入口：传给内置 PhotoViewer，用来确认「HTTP 视频能否复用原版播放器」
+        menuItem.addSubItem(MENU_PV, R.drawable.msg_media, "用原版播放器打开");
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -159,6 +163,8 @@ public class VideoFeedActivity extends BaseFragment {
                     openActiveInBrowser();
                 } else if (id == MENU_COPY) {
                     copyActiveLink();
+                } else if (id == MENU_PV) {
+                    openInPhotoViewer();
                 }
             }
         });
@@ -354,6 +360,39 @@ public class VideoFeedActivity extends BaseFragment {
         if (activeItem != null && getParentActivity() != null) {
             Browser.openUrlInSystemBrowser(getParentActivity(), activeItem.playbackUrl());
         }
+    }
+
+    /** 验证入口：把当前视频包装成 TL 对象交给内置 PhotoViewer。 */
+    private void openInPhotoViewer() {
+        if (activeItem == null) {
+            return;
+        }
+        VideoPhotoViewerBridge.open(this, activeItem.playbackUrl(),
+                activeItem.title, new VideoPhotoViewerBridge.Callback() {
+                    @Override
+                    public void onStatus(String text) {
+                        showToast(text);
+                    }
+
+                    @Override
+                    public void onError(String text) {
+                        showToast("PV 失败: " + text);
+                    }
+                });
+    }
+
+    private void showToast(String text) {
+        AndroidUtilities.runOnUIThread(() -> {
+            try {
+                final Context context = getParentActivity() != null
+                        ? getParentActivity()
+                        : org.telegram.messenger.ApplicationLoader.applicationContext;
+                android.widget.Toast.makeText(context, text,
+                        android.widget.Toast.LENGTH_SHORT).show();
+            } catch (Throwable ignore) {
+                // 页面已销毁，忽略
+            }
+        });
     }
 
     private void copyActiveLink() {

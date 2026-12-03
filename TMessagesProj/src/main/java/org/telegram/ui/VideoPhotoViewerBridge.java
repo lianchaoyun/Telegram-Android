@@ -1,0 +1,256 @@
+package org.telegram.ui;
+
+import android.media.MediaMetadataRetriever;
+import android.text.TextUtils;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.FileLoader;
+import org.telegram.messenger.FileLog;
+import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.Utilities;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.BaseFragment;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Locale;
+
+/**
+ * 可行性验证：把 HTTP 视频包装成 TLRPC.Document + MessageObject，
+ * 交给内置 PhotoViewer 播放。
+ *
+ * 关键机制：FileLoader.setLocalPathTo(document, path) 把本地文件
+ * 绑定到 document 上（按 document.id + dc_id 写进 filePathDatabase），
+ * 之后 FileLoader 查这个 document 时直接返回本地路径，不联网。
+ *
+ * 这只是验证入口，不是最终实现：
+ * - 先完整下载再播放（不支持边下边播）
+ * - PhotoViewer 的翻页是水平方向，与视频流的垂直翻页不一致
+ */
+public final class VideoPhotoViewerBridge {
+
+    public interface Callback {
+        void onStatus(String text);
+        void onError(String text);
+    }
+
+    private VideoPhotoViewerBridge() {
+    }
+
+    public static void open(BaseFragment fragment, String url, String title,
+                            Callback callback) {
+        if (TextUtils.isEmpty(url)) {
+            callback.onError("url is empty");
+            return;
+        }
+        final int account = UserConfig.selectedAccount;
+        callback.onStatus("下载视频…");
+        Utilities.globalQueue.postRunnable(() -> {
+            try {
+                final File file = download(url, callback);
+                final int[] meta = readMetadata(file);
+                final TLRPC.TL_document document = buildDocument(file, meta, title);
+                FileLoader.getInstance(account).setLocalPathTo(
+                        document, file.getAbsolutePath());
+                final MessageObject object = buildMessageObject(account, document);
+
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        if (fragment != null) {
+                            PhotoViewer.getInstance().setParentActivity(fragment);
+                        } else if (ApplicationLoader.applicationContext
+                                instanceof android.app.Activity) {
+                            PhotoViewer.getInstance().setParentActivity(
+                                    (android.app.Activity)
+                                            ApplicationLoader.applicationContext);
+                        } else {
+                            callback.onError("no activity to host PhotoViewer");
+                            return;
+                        }
+                        final ArrayList<Object> list = new ArrayList<>();
+                        list.add(object);
+                        PhotoViewer.getInstance().openPhotoForSelect(
+                                list, 0, PhotoViewer.SELECT_TYPE_NO_SELECT, false,
+                                new PhotoViewer.EmptyPhotoViewerProvider() {
+                                }, null);
+                        callback.onStatus("已交给 PhotoViewer");
+                    } catch (Throwable e) {
+                        FileLog.e(e);
+                        callback.onError("open: " + describe(e));
+                    }
+                });
+            } catch (Throwable e) {
+                FileLog.e(e);
+                final String message = describe(e);
+                AndroidUtilities.runOnUIThread(() -> callback.onError(message));
+            }
+        });
+    }
+
+    private static String describe(Throwable e) {
+        if (e == null) {
+            return "unknown";
+        }
+        return e.getClass().getSimpleName() + ": " + e.getMessage();
+    }
+
+    // ── 下载 ────────────────────────────────────────────────────
+
+    private static File download(String url, Callback callback) throws Exception {
+        final File dir = new File(
+                ApplicationLoader.applicationContext.getCacheDir(), "pvbridge");
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new IllegalStateException("cannot create cache dir");
+        }
+        final String name = String.format(Locale.US, "v_%08x.mp4",
+                url.hashCode() & 0xffffffffL);
+        final File target = new File(dir, name);
+
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(30000);
+            connection.setRequestMethod("GET");
+            connection.connect();
+
+            final int total = connection.getContentLength();
+            // 已有的同名缓存直接复用，避免每次验证都重新下载
+            if (target.exists() && total > 0 && target.length() == total) {
+                callback.onStatus("命中缓存");
+                return target;
+            }
+
+            final File temp = new File(dir, name + ".part");
+            int lastPercent = -1;
+            try (InputStream in = connection.getInputStream();
+                 FileOutputStream out = new FileOutputStream(temp)) {
+                final byte[] buffer = new byte[16384];
+                int written = 0;
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                    written += read;
+                    if (total > 0) {
+                        final int percent = (int) (written * 100L / total);
+                        if (percent / 10 != lastPercent / 10) {
+                            lastPercent = percent;
+                            final int shown = percent;
+                            AndroidUtilities.runOnUIThread(
+                                    () -> callback.onStatus("下载 " + shown + "%"));
+                        }
+                    }
+                }
+                out.flush();
+                out.getFD().sync();
+            }
+            if (!temp.renameTo(target)) {
+                // 某些文件系统上 rename 会失败，退化为复制
+                throw new IllegalStateException("cannot rename downloaded file");
+            }
+            return target;
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    // ── 元数据 ──────────────────────────────────────────────────
+
+    private static int[] readMetadata(File file) {
+        final MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        int width = 0;
+        int height = 0;
+        int durationSec = 0;
+        try {
+            retriever.setDataSource(file.getAbsolutePath());
+            width = parseInt(retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+            height = parseInt(retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+            final int durationMs = parseInt(retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_DURATION));
+            durationSec = Math.max(1, durationMs / 1000);
+        } catch (Throwable e) {
+            FileLog.e(e);
+        } finally {
+            try {
+                retriever.release();
+            } catch (Throwable ignore) {
+                // 某些机型 release 会抛异常，忽略
+            }
+        }
+        // PhotoViewer 依赖宽高做布局，缺失时给一个保守的竖屏比例
+        if (width <= 0 || height <= 0) {
+            width = 720;
+            height = 1280;
+        }
+        return new int[]{width, height, durationSec};
+    }
+
+    private static int parseInt(String value) {
+        if (TextUtils.isEmpty(value)) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (Throwable e) {
+            return 0;
+        }
+    }
+
+    // ── TL 对象 ─────────────────────────────────────────────────
+
+    private static TLRPC.TL_document buildDocument(File file, int[] meta,
+                                                   String title) {
+        final TLRPC.TL_document document = new TLRPC.TL_document();
+        // id 必须是稳定值：setLocalPathTo 用 id + dc_id 做索引，
+        // 每次打开用同一个 id 才能命中同一份缓存。
+        document.id = 8_000_000_000_000L + Math.abs(file.getAbsolutePath().hashCode());
+        document.access_hash = 0;
+        document.dc_id = 4;
+        document.file_reference = new byte[0];
+        document.mime_type = "video/mp4";
+        document.size = (int) Math.min(Integer.MAX_VALUE, file.length());
+        document.date = (int) (System.currentTimeMillis() / 1000);
+
+        final TLRPC.TL_documentAttributeVideo video =
+                new TLRPC.TL_documentAttributeVideo();
+        video.w = meta[0];
+        video.h = meta[1];
+        video.duration = meta[2];
+        video.supports_streaming = true;
+        document.attributes.add(video);
+
+        final TLRPC.TL_documentAttributeFilename filename =
+                new TLRPC.TL_documentAttributeFilename();
+        filename.file_name = TextUtils.isEmpty(title) ? file.getName() : title;
+        document.attributes.add(filename);
+
+        return document;
+    }
+
+    private static MessageObject buildMessageObject(int account,
+                                                    TLRPC.TL_document document) {
+        final TLRPC.TL_message message = new TLRPC.TL_message();
+        final int now = (int) (System.currentTimeMillis() / 1000);
+        message.id = now;
+        message.date = now;
+        message.flags |= TLRPC.MESSAGE_FLAG_HAS_MEDIA;
+        message.media = new TLRPC.TL_messageMediaDocument();
+        message.media.flags |= 1;   // FLAG_0: 带 document
+        message.media.document = document;
+        message.peer_id = new TLRPC.TL_peerUser();
+        final long selfId = UserConfig.getInstance(account).getClientUserId();
+        message.peer_id.user_id = selfId != 0 ? selfId : 1L;
+        message.dialog_id = selfId != 0 ? selfId : 1L;
+        return new MessageObject(account, message, false, false);
+    }
+}

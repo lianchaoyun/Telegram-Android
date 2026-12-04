@@ -467,20 +467,95 @@ public final class VideoPhotoViewerBridge {
         });
     }
 
-    /** 下载一条媒体并包装成 MessageObject；失败返回 null。 */
+    /** 流式播放是否已被判定不可用：一旦失败，后续条目直接走完整下载。 */
+    public static volatile boolean streamDisabled = false;
+
+    /**
+     * 准备一条媒体；失败返回 null。
+     *
+     * 图片：下载落盘（0.1~2MB，很小）。
+     * 视频：不下载本体，只把 http 地址交给 ExoPlayer 流式播放。
+     *       只有在流式被判定不可用（streamDisabled）时才整段下载。
+     */
     private static MessageObject downloadItem(int account,
                                               org.telegram.messenger.YunVideoApi.Item item,
                                               Callback callback) {
         try {
-            final File file = download(item.playbackUrl(),
-                                       item.isImage(), callback);
-            return item.isImage()
-                    ? buildPhotoObject(account, file, item.playbackUrl())
-                    : buildVideoObject(account, file, item.title);
+            if (item.isImage()) {
+                final File file = download(item.playbackUrl(), true, callback);
+                return buildPhotoObject(account, file, item.playbackUrl());
+            }
+            if (streamDisabled) {
+                final File file = download(item.playbackUrl(), false, callback);
+                return buildVideoObject(account, file, item.title);
+            }
+            return buildStreamVideoObject(account, item.playbackUrl(),
+                                          item.title, item.coverUrl);
         } catch (Throwable e) {
             FileLog.e(e);
             return null;
         }
+    }
+
+    /**
+     * 构造流式视频：视频本体不落盘，播放地址写进 file_reference，
+     * 由 ExoPlayer 自己发 Range 请求 —— 秒开、可拖进度、零磁盘占用。
+     *
+     * 封面仍然下载并挂到 document.localPath，作用有两个：
+     * 1) FileLoader 看到本地文件存在，不会去 Telegram 误下载这个伪造文档；
+     * 2) ImageReceiver 拿它当预览帧，出画前不黑屏。
+     */
+    private static MessageObject buildStreamVideoObject(int account, String url,
+                                                        String title,
+                                                        String coverUrl) {
+        final TLRPC.TL_document document = new TLRPC.TL_document();
+        document.id = 8_000_000_000_000L + Math.abs(url.hashCode());
+        document.access_hash = 0;
+        document.dc_id = 4;
+        document.mime_type = "video/mp4";
+        document.date = (int) (System.currentTimeMillis() / 1000);
+        document.file_reference = (STREAM_TAG + url)
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+        // 宽高先用保守比例，真实值由 checkProgress 之后的播放器自行纠正
+        final TLRPC.TL_documentAttributeVideo video =
+                new TLRPC.TL_documentAttributeVideo();
+        video.w = 720;
+        video.h = 1280;
+        video.duration = 0;
+        video.supports_streaming = true;
+        document.attributes.add(video);
+
+        final TLRPC.TL_documentAttributeFilename filename =
+                new TLRPC.TL_documentAttributeFilename();
+        filename.file_name = TextUtils.isEmpty(title) ? "video.mp4" : title;
+        document.attributes.add(filename);
+
+        if (!TextUtils.isEmpty(coverUrl)) {
+            try {
+                final File cover = download(coverUrl, true, new Callback() {
+                    @Override
+                    public void onProgress(String text) {
+                    }
+
+                    @Override
+                    public void onStatus(String text) {
+                    }
+
+                    @Override
+                    public void onError(String text) {
+                    }
+                });
+                if (cover != null && cover.exists() && cover.length() > 0) {
+                    document.localPath = cover.getAbsolutePath();
+                    FileLoader.getInstance(account).setLocalPathTo(
+                            document, cover.getAbsolutePath());
+                }
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        }
+        return buildMessageObject(account, document);
     }
 
     /** 打开内置播放器。 */
@@ -543,6 +618,12 @@ public final class VideoPhotoViewerBridge {
         }
     }
 
+    /** 自定义媒体源标记：本地完整文件。 */
+    public static final String LOCAL_TAG = "yunhub-local:";
+
+    /** 自定义媒体源标记：HTTP 直链（流式）。 */
+    public static final String STREAM_TAG = "yunhub-stream:";
+
     /** 视频：构造 TL_document 并绑定本地路径，返回可直接播放的消息对象。 */
     private static MessageObject buildVideoObject(int account, File file,
                                                   String title) {
@@ -550,6 +631,12 @@ public final class VideoPhotoViewerBridge {
         final TLRPC.TL_document document = buildDocument(file, meta, title);
         FileLoader.getInstance(account).setLocalPathTo(
                 document, file.getAbsolutePath());
+        // 写入自定义媒体源标记，由 PhotoViewer 的 checkProgress 在
+        // 所有状态设置完成之后用它启动播放。
+        // 真实消息的 file_reference 是服务器下发的随机字节，
+        // 不可能匹配这个前缀，所以原版播放器完全不受影响。
+        document.file_reference = (LOCAL_TAG + file.getAbsolutePath())
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
         return buildMessageObject(account, document);
     }
 

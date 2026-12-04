@@ -10569,12 +10569,24 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                         return;
                     }
                     FileLog.e(e);
+                    // YUNHUB_MEDIA: 我们的流式源播放失败时标记流式不可用，
+                    // 本次会话后续条目改走完整下载，并把真实原因显示出来。
+                    final Uri yunHubUri = getYunHubMediaUri();
+                    final boolean yunHubStream = yunHubUri != null
+                            && "http".equals(yunHubUri.getScheme());
+                    if (yunHubStream) {
+                        VideoPhotoViewerBridge.streamDisabled = true;
+                    }
                     if (!menuItem.isSubItemVisible(gallery_menu_openin)) {
                         return;
                     }
                     AlertDialog.Builder builder = new AlertDialog.Builder(parentActivity, resourcesProvider);
                     builder.setTitle(getString("AppName", R.string.AppName));
-                    builder.setMessage(getString(R.string.CantPlayVideo));
+                    builder.setMessage(getString(R.string.CantPlayVideo)
+                            + (yunHubStream
+                                ? "\n\n" + e.getClass().getSimpleName()
+                                  + ": " + e.getMessage()
+                                : ""));
                     builder.setPositiveButton(getString("Open", R.string.Open), (dialog, which) -> {
                         try {
                             AndroidUtilities.openForView(currentMessageObject, parentActivity, resourcesProvider, true);
@@ -16417,6 +16429,64 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         }
     }
 
+    // YUNHUB_MEDIA: 已经用自定义媒体源 prepare 过的条目下标，
+    // 避免滑动或状态刷新时重复 preparePlayer 打断播放。
+    private int yunHubPreparedIndex = -1;
+
+    /**
+     * YUNHUB_MEDIA: 若当前消息带我们写入的媒体源标记，就用它启动播放。
+     *
+     * 调用时机被刻意放在 checkProgress 的 UI 回调末尾 —— 此时文件存在性、
+     * 进度圈状态、菜单项等全部已经按原版逻辑设置完毕，这里只是补一个
+     * "用哪个地址播"，不打断也不跳过原流程。
+     */
+    private void maybePrepareYunHubMedia() {
+        final Uri uri = getYunHubMediaUri();
+        if (uri == null) {
+            return;
+        }
+        if (yunHubPreparedIndex == currentIndex && videoPlayer != null) {
+            return;
+        }
+        yunHubPreparedIndex = currentIndex;
+        preparePlayer(null, uri, true, false, editState.savedFilterState, false, 0);
+    }
+
+    /**
+     * YUNHUB_MEDIA: 从 document.file_reference 读自定义媒体源。
+     *
+     * 真实消息的 file_reference 是服务器下发的随机字节，不可能匹配
+     * 这两个前缀，因此返回 null，调用方按原版逻辑处理。
+     */
+    private Uri getYunHubMediaUri() {
+        if (currentMessageObject == null) {
+            return null;
+        }
+        final TLRPC.Document document = currentMessageObject.getDocument();
+        if (document == null || document.file_reference == null
+                || document.file_reference.length == 0) {
+            return null;
+        }
+        final String ref;
+        try {
+            ref = new String(document.file_reference,
+                    java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Throwable e) {
+            return null;
+        }
+        final String localTag = VideoPhotoViewerBridge.LOCAL_TAG;
+        if (ref.startsWith(localTag)) {
+            final File file = new File(ref.substring(localTag.length()));
+            return file.exists() && file.length() > 0 ? Uri.fromFile(file) : null;
+        }
+        final String streamTag = VideoPhotoViewerBridge.STREAM_TAG;
+        if (ref.startsWith(streamTag)) {
+            final String url = ref.substring(streamTag.length());
+            return url.isEmpty() ? null : Uri.parse(url);
+        }
+        return null;
+    }
+
     private void checkProgress(int a, boolean scroll, boolean animated) {
         int index = currentIndex;
         if (a == 1) {
@@ -16591,6 +16661,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                     }
                     if (a == 0) {
                         canZoom = !isEmbedVideo && (!imagesArrLocals.isEmpty() || (currentFileNames[0] != null && photoProgressViews[0].backgroundState != 0));
+                        // YUNHUB_MEDIA: 走到这里说明原版的进度圈/菜单/状态
+                        // 都已经设置完毕，可以安全地启动我们的播放源了。
+                        maybePrepareYunHubMedia();
                     }
                 });
             });

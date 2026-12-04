@@ -244,7 +244,9 @@ public class VideoFeedActivity extends BaseFragment {
                 }
                 retryCount = 0;
                 showStatus(error
-                        ? "加载失败（" + (costMs / 1000f) + "s）\n"
+                        ? "加载失败（" + (costMs / 1000f) + "s，网络："
+                          + (YunVideoApi.lastUsedNetwork == null ? "?" : YunVideoApi.lastUsedNetwork)
+                          + "）\n"
                           + (YunVideoApi.lastError == null ? "未知原因" : YunVideoApi.lastError)
                           + "\n" + base
                         : "暂无内容");

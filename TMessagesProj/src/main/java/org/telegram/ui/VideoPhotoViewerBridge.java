@@ -213,10 +213,9 @@ public final class VideoPhotoViewerBridge {
 
         HttpURLConnection connection = null;
         try {
-            // Proxy.NO_PROXY：局域网直连。默认的 openConnection() 会用系统
-            // 代理，手机 WiFi 配了代理时 192.168.x.x 也会被送去代理。
-            connection = (HttpURLConnection) new URL(url)
-                    .openConnection(java.net.Proxy.NO_PROXY);
+            // 绑定 WiFi 网络 + 不走代理：媒体下载同样不该受
+            // Telegram 连接状态、系统受限网络判断或代理影响。
+            connection = org.telegram.messenger.YunVideoApi.openLanConnection(url);
             connection.setConnectTimeout(8000);
             connection.setReadTimeout(30000);
             connection.setRequestMethod("GET");

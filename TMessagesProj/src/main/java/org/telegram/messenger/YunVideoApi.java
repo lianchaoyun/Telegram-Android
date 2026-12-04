@@ -116,6 +116,49 @@ public final class YunVideoApi {
     /** 最近一次列表请求的失败原因，供界面显示和排查。 */
     public static volatile String lastError;
 
+    /** 最近一次请求实际走的网络（wifi / default），供界面诊断显示。 */
+    public static volatile String lastUsedNetwork;
+
+    /**
+     * 打开一个只走局域网（WiFi）的连接。
+     *
+     * Telegram 连不上服务器时，系统可能把 WiFi 判为「受限网络」，
+     * 部分 ROM 会顺手把 App 流量切到移动数据。一旦切走，
+     * 192.168.x.x 就完全不可达 —— 表现就是「视频列表加载不出来，
+     * 但浏览器访问同一地址正常」。
+     *
+     * 这里显式绑定到 WiFi 网络，绕开系统的互联网可用性判断。
+     * 绑定网络后不会使用系统代理，所以不必再设 Proxy.NO_PROXY。
+     */
+    public static HttpURLConnection openLanConnection(String url) throws Exception {
+        try {
+            final android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) org.telegram.messenger
+                            .ApplicationLoader.applicationContext.getSystemService(
+                                    android.content.Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                for (final android.net.Network network : cm.getAllNetworks()) {
+                    final android.net.NetworkCapabilities caps =
+                            cm.getNetworkCapabilities(network);
+                    if (caps != null && caps.hasTransport(
+                            android.net.NetworkCapabilities.TRANSPORT_WIFI)) {
+                        lastUsedNetwork = "wifi";
+                        return (HttpURLConnection) network.openConnection(new URL(url));
+                    }
+                }
+                lastUsedNetwork = "default(无 WiFi 网络)";
+            } else {
+                lastUsedNetwork = "default(无 ConnectivityManager)";
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+            lastUsedNetwork = "default(" + e.getClass().getSimpleName() + ")";
+        }
+        // 没有 WiFi 网络时退回默认网络，并强制不走代理
+        return (HttpURLConnection) new URL(url)
+                .openConnection(java.net.Proxy.NO_PROXY);
+    }
+
     public static void fetch(int seed, int page, int size, String interest, Callback callback) {
         final int requestSeed = seed;
         final int requestPage = page;
@@ -135,12 +178,10 @@ public final class YunVideoApi {
                 if (!TextUtils.isEmpty(requestInterest)) {
                     url.append("&interests=").append(URLEncoder.encode(requestInterest, "UTF-8"));
                 }
-                // Proxy.NO_PROXY：局域网直连，不走系统代理。
-                // 手机 WiFi 若配了代理（指向电脑上的代理软件），
-                // 默认的 openConnection() 会把 192.168.x.x 也送去代理，
-                // 代理一忙整个列表就卡住。
-                connection = (HttpURLConnection) new URL(url.toString())
-                        .openConnection(java.net.Proxy.NO_PROXY);
+                // 绑定 WiFi 网络 + 不走代理：局域网请求不该受
+                // Telegram 连接状态、系统受限网络判断、代理设置影响。
+                lastUsedNetwork = "wifi-bound";
+                connection = openLanConnection(url.toString());
                 connection.setConnectTimeout(4000);
                 connection.setReadTimeout(8000);
                 connection.setRequestMethod("GET");
@@ -240,8 +281,7 @@ public final class YunVideoApi {
     private static Bitmap downloadBitmap(String url) {
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) new URL(url)
-                    .openConnection(java.net.Proxy.NO_PROXY);
+            connection = openLanConnection(url);
             connection.setConnectTimeout(6000);
             connection.setReadTimeout(10000);
             connection.setRequestMethod("GET");
@@ -258,8 +298,7 @@ public final class YunVideoApi {
             }
 
             connection.disconnect();
-            connection = (HttpURLConnection) new URL(url)
-                    .openConnection(java.net.Proxy.NO_PROXY);
+            connection = openLanConnection(url);
             connection.setConnectTimeout(6000);
             connection.setReadTimeout(10000);
             final InputStream in2 = connection.getInputStream();

@@ -65,7 +65,7 @@ public final class VideoPhotoViewerBridge {
         }
         final int account = UserConfig.selectedAccount;
         callback.onProgress(isImage ? "下载图片…" : "下载视频…");
-        Utilities.globalQueue.postRunnable(() -> {
+        TASK_POOL.execute(() -> {
             try {
                 final File file = download(url, isImage, callback);
                 final MessageObject object = isImage
@@ -121,7 +121,7 @@ public final class VideoPhotoViewerBridge {
     public static void verify(String url, String title, Callback callback) {
         final int account = UserConfig.selectedAccount;
         callback.onProgress("验证中…");
-        Utilities.globalQueue.postRunnable(() -> {
+        TASK_POOL.execute(() -> {
             final StringBuilder report = new StringBuilder();
             try {
                 final File file = download(url, callback);
@@ -213,8 +213,11 @@ public final class VideoPhotoViewerBridge {
 
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) new URL(url).openConnection();
-            connection.setConnectTimeout(15000);
+            // Proxy.NO_PROXY：局域网直连。默认的 openConnection() 会用系统
+            // 代理，手机 WiFi 配了代理时 192.168.x.x 也会被送去代理。
+            connection = (HttpURLConnection) new URL(url)
+                    .openConnection(java.net.Proxy.NO_PROXY);
+            connection.setConnectTimeout(8000);
             connection.setReadTimeout(30000);
             connection.setRequestMethod("GET");
             connection.connect();
@@ -405,7 +408,7 @@ public final class VideoPhotoViewerBridge {
                         loadingMore[0] = true;
                         final int from = cursor[0];
                         final int to = Math.min(snapshot.size(), from + 5);
-                        Utilities.globalQueue.postRunnable(() -> {
+                        TASK_POOL.execute(() -> {
                             final ArrayList<MessageObject> more = new ArrayList<>();
                             for (int i = from; i < to; i++) {
                                 final MessageObject ready = downloadItem(
@@ -425,7 +428,10 @@ public final class VideoPhotoViewerBridge {
                     }
                 };
 
-        Utilities.globalQueue.postRunnable(() -> {
+        // 不能放进 Utilities.globalQueue：那是单线程串行队列，下面会
+        // 阻塞等待整批下载完成，期间列表加载、封面、PhotoViewer 的进度
+        // 判断全都排不上队。
+        TASK_POOL.execute(() -> {
             // 并行下载整批。以前是串行下 5 条，等待时间等于 5 条之和；
             // 现在等于最慢的一条。命中缓存的条目直接秒回。
             final java.util.concurrent.ExecutorService pool =
@@ -468,29 +474,25 @@ public final class VideoPhotoViewerBridge {
     }
 
     /** 流式播放是否已被判定不可用：一旦失败，后续条目直接走完整下载。 */
-    public static volatile boolean streamDisabled = false;
+    public static volatile boolean streamDisabled = true;
 
     /**
      * 准备一条媒体；失败返回 null。
      *
-     * 图片：下载落盘（0.1~2MB，很小）。
-     * 视频：不下载本体，只把 http 地址交给 ExoPlayer 流式播放。
-     *       只有在流式被判定不可用（streamDisabled）时才整段下载。
+     * 13.1.95 的 HTTP 流式会让 PhotoViewer 黑屏，原因是它另外还有一条
+     * onActionClick 路径会用原版算出来的本地地址重新 prepare，把流式源
+     * 覆盖掉。在把那条路径也接管之前，先回到「完整下载 + 原生播放」，
+     * 保证可用。
      */
     private static MessageObject downloadItem(int account,
                                               org.telegram.messenger.YunVideoApi.Item item,
                                               Callback callback) {
         try {
-            if (item.isImage()) {
-                final File file = download(item.playbackUrl(), true, callback);
-                return buildPhotoObject(account, file, item.playbackUrl());
-            }
-            if (streamDisabled) {
-                final File file = download(item.playbackUrl(), false, callback);
-                return buildVideoObject(account, file, item.title);
-            }
-            return buildStreamVideoObject(account, item.playbackUrl(),
-                                          item.title, item.coverUrl);
+            final File file = download(item.playbackUrl(),
+                                       item.isImage(), callback);
+            return item.isImage()
+                    ? buildPhotoObject(account, file, item.playbackUrl())
+                    : buildVideoObject(account, file, item.title);
         } catch (Throwable e) {
             FileLog.e(e);
             return null;
@@ -618,6 +620,16 @@ public final class VideoPhotoViewerBridge {
         }
     }
 
+    /**
+     * 媒体准备用的线程池。
+     *
+     * 不能用 Utilities.globalQueue —— 它是单线程串行队列，openList 会在
+     * 里面阻塞等待整批下载完成，占用期间列表加载、封面下载以及
+     * PhotoViewer 的进度判断全部被堵住，表现为一直转圈。
+     */
+    private static final java.util.concurrent.ExecutorService TASK_POOL =
+            java.util.concurrent.Executors.newCachedThreadPool();
+
     /** 自定义媒体源标记：本地完整文件。 */
     public static final String LOCAL_TAG = "yunhub-local:";
 
@@ -631,12 +643,8 @@ public final class VideoPhotoViewerBridge {
         final TLRPC.TL_document document = buildDocument(file, meta, title);
         FileLoader.getInstance(account).setLocalPathTo(
                 document, file.getAbsolutePath());
-        // 写入自定义媒体源标记，由 PhotoViewer 的 checkProgress 在
-        // 所有状态设置完成之后用它启动播放。
-        // 真实消息的 file_reference 是服务器下发的随机字节，
-        // 不可能匹配这个前缀，所以原版播放器完全不受影响。
-        document.file_reference = (LOCAL_TAG + file.getAbsolutePath())
-                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        // 不写自定义媒体源标记：完全走原版的 fileLoaded -> onActionClick
+        // -> preparePlayer(Uri.fromFile) 路径，避免与 onActionClick 冲突。
         return buildMessageObject(account, document);
     }
 

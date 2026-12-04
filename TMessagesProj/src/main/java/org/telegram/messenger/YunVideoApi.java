@@ -103,12 +103,22 @@ public final class YunVideoApi {
         return YunPrefs.getVideoBaseUrl() + path;
     }
 
+    /**
+     * 独立的网络线程池。
+     *
+     * 不能用 Utilities.globalQueue：那是单线程串行队列，一个慢请求会把
+     * 后面的列表加载、封面下载、PhotoViewer 的进度判断全部堵在队里，
+     * 表现为一直转圈加载不出来。
+     */
+    private static final java.util.concurrent.ExecutorService networkPool =
+            java.util.concurrent.Executors.newFixedThreadPool(3);
+
     public static void fetch(int seed, int page, int size, String interest, Callback callback) {
         final int requestSeed = seed;
         final int requestPage = page;
         final int requestSize = size;
         final String requestInterest = interest;
-        Utilities.globalQueue.postRunnable(() -> {
+        networkPool.execute(() -> {
             ArrayList<Item> result = new ArrayList<>();
             int outSeed = requestSeed;
             boolean error = false;
@@ -122,9 +132,14 @@ public final class YunVideoApi {
                 if (!TextUtils.isEmpty(requestInterest)) {
                     url.append("&interests=").append(URLEncoder.encode(requestInterest, "UTF-8"));
                 }
-                connection = (HttpURLConnection) new URL(url.toString()).openConnection();
-                connection.setConnectTimeout(10000);
-                connection.setReadTimeout(15000);
+                // Proxy.NO_PROXY：局域网直连，不走系统代理。
+                // 手机 WiFi 若配了代理（指向电脑上的代理软件），
+                // 默认的 openConnection() 会把 192.168.x.x 也送去代理，
+                // 代理一忙整个列表就卡住。
+                connection = (HttpURLConnection) new URL(url.toString())
+                        .openConnection(java.net.Proxy.NO_PROXY);
+                connection.setConnectTimeout(4000);
+                connection.setReadTimeout(8000);
                 connection.setRequestMethod("GET");
                 final InputStream in = connection.getInputStream();
                 final String body = readFully(in);
@@ -202,7 +217,7 @@ public final class YunVideoApi {
         }
         view.setTag(url);
         view.setImageDrawable(null);
-        Utilities.globalQueue.postRunnable(() -> {
+        networkPool.execute(() -> {
             final Bitmap bitmap = downloadBitmap(url);
             if (bitmap == null) {
                 return;
@@ -219,9 +234,10 @@ public final class YunVideoApi {
     private static Bitmap downloadBitmap(String url) {
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) new URL(url).openConnection();
-            connection.setConnectTimeout(10000);
-            connection.setReadTimeout(15000);
+            connection = (HttpURLConnection) new URL(url)
+                    .openConnection(java.net.Proxy.NO_PROXY);
+            connection.setConnectTimeout(6000);
+            connection.setReadTimeout(10000);
             connection.setRequestMethod("GET");
             final InputStream in = connection.getInputStream();
             final BitmapFactory.Options bounds = new BitmapFactory.Options();
@@ -236,9 +252,10 @@ public final class YunVideoApi {
             }
 
             connection.disconnect();
-            connection = (HttpURLConnection) new URL(url).openConnection();
-            connection.setConnectTimeout(10000);
-            connection.setReadTimeout(15000);
+            connection = (HttpURLConnection) new URL(url)
+                    .openConnection(java.net.Proxy.NO_PROXY);
+            connection.setConnectTimeout(6000);
+            connection.setReadTimeout(10000);
             final InputStream in2 = connection.getInputStream();
             final BitmapFactory.Options options = new BitmapFactory.Options();
             options.inSampleSize = sample;

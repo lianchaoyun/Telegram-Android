@@ -113,6 +113,9 @@ public final class YunVideoApi {
     private static final java.util.concurrent.ExecutorService networkPool =
             java.util.concurrent.Executors.newFixedThreadPool(3);
 
+    /** 最近一次列表请求的失败原因，供界面显示和排查。 */
+    public static volatile String lastError;
+
     public static void fetch(int seed, int page, int size, String interest, Callback callback) {
         final int requestSeed = seed;
         final int requestPage = page;
@@ -169,6 +172,9 @@ public final class YunVideoApi {
                 }
             } catch (Throwable e) {
                 FileLog.e(e);
+                lastError = e.getClass().getSimpleName()
+                        + (TextUtils.isEmpty(e.getMessage())
+                            ? "" : ": " + e.getMessage());
                 error = true;
             } finally {
                 if (connection != null) {

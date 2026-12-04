@@ -161,11 +161,17 @@ public class VideoFeedActivity extends BaseFragment {
         if (loadingView != null) {
             loadingView.setVisibility(View.VISIBLE);
         }
+        // 把正在请求的地址和时间显示出来。卡住时能一眼分辨是
+        // 「请求发出去了但没回来」还是「根本还没轮到我们」。
+        final String base = org.telegram.messenger.YunPrefs.getVideoBaseUrl();
         if (statusView != null) {
-            statusView.setVisibility(View.GONE);
+            statusView.setVisibility(View.VISIBLE);
+            statusView.setText("正在请求\n" + base + "/api/yunhub/media");
         }
+        final long startedAt = android.os.SystemClock.elapsedRealtime();
         YunVideoApi.fetch(seed, nextPage, 20, interest, (list, outSeed, error) -> {
             loading = false;
+            final long costMs = android.os.SystemClock.elapsedRealtime() - startedAt;
             if (loadingView != null) {
                 loadingView.setVisibility(View.GONE);
             }
@@ -179,8 +185,15 @@ public class VideoFeedActivity extends BaseFragment {
                 items.addAll(list);
             }
             if (items.isEmpty()) {
-                showStatus(error ? "加载失败，点右上角「换一批」重试" : "暂无内容");
+                showStatus(error
+                        ? "加载失败（" + (costMs / 1000f) + "s）\n"
+                          + (YunVideoApi.lastError == null ? "未知原因" : YunVideoApi.lastError)
+                          + "\n" + base
+                        : "暂无内容");
                 return;
+            }
+            if (statusView != null) {
+                statusView.setVisibility(View.GONE);
             }
             openInPhotoViewer(startIndex > 0 && startIndex < items.size()
                     ? startIndex : 0);

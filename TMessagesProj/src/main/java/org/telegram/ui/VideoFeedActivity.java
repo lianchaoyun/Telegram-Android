@@ -102,10 +102,11 @@ public class VideoFeedActivity extends BaseFragment {
     }
 
     @Override
-    public void onPause() {
-        super.onPause();
-        // 离开本页时把 overlay 能力还给其它页面，
-        // 否则聊天页看不到 Telegram 自身的连接状态提示。
+    public void onFragmentDestroy() {
+        super.onFragmentDestroy();
+        // 只在页面真正销毁时把 overlay 能力还回去。
+        // 不能放在 onPause：打开播放器或短暂切走都会触发 onPause，
+        // 频繁切换 ActionBar 的 overlay 状态会让其它页面闪一下。
         if (actionBar != null) {
             actionBar.setAllowOverlayTitle(true);
         }
@@ -163,7 +164,10 @@ public class VideoFeedActivity extends BaseFragment {
         statusView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
         statusView.setTextColor(0xFFAAAAAA);
         statusView.setGravity(Gravity.CENTER);
-        statusView.setVisibility(View.GONE);
+        // 初始就可见：万一回调异常、或页面在回调到达前被回收，
+        // 用户至少能看到当前状态，而不是一片全黑无从判断。
+        statusView.setVisibility(View.VISIBLE);
+        statusView.setText("正在加载…");
         container.addView(statusView, LayoutHelper.createFrame(
                 LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
                 Gravity.CENTER, 32, 0, 32, 0));
@@ -198,14 +202,28 @@ public class VideoFeedActivity extends BaseFragment {
             statusView.setText("正在请求\n" + base + "/api/yunhub/media");
         }
         final long startedAt = android.os.SystemClock.elapsedRealtime();
+        // 超时守卫：超过 10 秒还没有结果就给明确反馈。
+        // 网络被下载占满、或系统把请求挂起时，不该让用户一直盯着转圈。
+        final Runnable timeoutGuard = () -> {
+            if (loading) {
+                loading = false;
+                showStatus("请求超时（10 秒）\n" + base
+                        + "\n请确认手机与服务器在同一 WiFi");
+            }
+        };
+        AndroidUtilities.runOnUIThread(timeoutGuard, 10000);
         YunVideoApi.fetch(seed, nextPage, 20, interest, (list, outSeed, error) -> {
+            AndroidUtilities.cancelRunOnUIThread(timeoutGuard);
             loading = false;
             final long costMs = android.os.SystemClock.elapsedRealtime() - startedAt;
+            if (getParentActivity() == null) {
+                // 页面已经不可见：保持「加载中」状态直接返回。
+                // 不能先隐藏转圈再 return —— 那样会留下一片全黑，
+                // 从外面看就是「一直加载不出来」。
+                return;
+            }
             if (loadingView != null) {
                 loadingView.setVisibility(View.GONE);
-            }
-            if (getParentActivity() == null) {
-                return;
             }
             seed = outSeed;
             nextPage = 1;

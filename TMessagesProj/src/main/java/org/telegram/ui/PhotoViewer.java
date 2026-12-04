@@ -16469,6 +16469,13 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 || document.file_reference.length == 0) {
             return null;
         }
+        // 快速失败：真实消息的 file_reference 是服务器下发的随机字节，
+        // 不可能以 'y' 开头（我们两个前缀的首字母）。
+        // 先比首字节，避免每次点击播放都白做一次 String 转换，
+        // 保证对原版播放器零开销。
+        if (document.file_reference[0] != 'y') {
+            return null;
+        }
         final String ref;
         try {
             ref = new String(document.file_reference,

@@ -474,25 +474,30 @@ public final class VideoPhotoViewerBridge {
     }
 
     /** 流式播放是否已被判定不可用：一旦失败，后续条目直接走完整下载。 */
-    public static volatile boolean streamDisabled = true;
+    public static volatile boolean streamDisabled = false;
 
     /**
      * 准备一条媒体；失败返回 null。
      *
-     * 13.1.95 的 HTTP 流式会让 PhotoViewer 黑屏，原因是它另外还有一条
-     * onActionClick 路径会用原版算出来的本地地址重新 prepare，把流式源
-     * 覆盖掉。在把那条路径也接管之前，先回到「完整下载 + 原生播放」，
-     * 保证可用。
+     * 图片：下载落盘（0.1~2MB，很小）。
+     * 视频：不下载本体，http 地址直接交给 ExoPlayer 流式播放。
+     *       这样 loadMore 也是瞬时的（只构造对象），滑到哪都不会断。
      */
     private static MessageObject downloadItem(int account,
                                               org.telegram.messenger.YunVideoApi.Item item,
                                               Callback callback) {
         try {
-            final File file = download(item.playbackUrl(),
-                                       item.isImage(), callback);
-            return item.isImage()
-                    ? buildPhotoObject(account, file, item.playbackUrl())
-                    : buildVideoObject(account, file, item.title);
+            if (item.isImage()) {
+                final File file = download(item.playbackUrl(), true, callback);
+                return buildPhotoObject(account, file, item.playbackUrl());
+            }
+            if (streamDisabled) {
+                // 流式已被判定不可用：整段下载后走本地播放
+                final File file = download(item.playbackUrl(), false, callback);
+                return buildVideoObject(account, file, item.title);
+            }
+            // 真流式：视频本体不下载，零等待
+            return buildStreamVideoObject(account, item.playbackUrl(), item.title);
         } catch (Throwable e) {
             FileLog.e(e);
             return null;
@@ -508,8 +513,7 @@ public final class VideoPhotoViewerBridge {
      * 2) ImageReceiver 拿它当预览帧，出画前不黑屏。
      */
     private static MessageObject buildStreamVideoObject(int account, String url,
-                                                        String title,
-                                                        String coverUrl) {
+                                                        String title) {
         final TLRPC.TL_document document = new TLRPC.TL_document();
         document.id = 8_000_000_000_000L + Math.abs(url.hashCode());
         document.access_hash = 0;
@@ -519,7 +523,7 @@ public final class VideoPhotoViewerBridge {
         document.file_reference = (STREAM_TAG + url)
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
-        // 宽高先用保守比例，真实值由 checkProgress 之后的播放器自行纠正
+        // 宽高先用保守比例，真实值由播放器自己纠正
         final TLRPC.TL_documentAttributeVideo video =
                 new TLRPC.TL_documentAttributeVideo();
         video.w = 720;
@@ -533,30 +537,10 @@ public final class VideoPhotoViewerBridge {
         filename.file_name = TextUtils.isEmpty(title) ? "video.mp4" : title;
         document.attributes.add(filename);
 
-        if (!TextUtils.isEmpty(coverUrl)) {
-            try {
-                final File cover = download(coverUrl, true, new Callback() {
-                    @Override
-                    public void onProgress(String text) {
-                    }
-
-                    @Override
-                    public void onStatus(String text) {
-                    }
-
-                    @Override
-                    public void onError(String text) {
-                    }
-                });
-                if (cover != null && cover.exists() && cover.length() > 0) {
-                    document.localPath = cover.getAbsolutePath();
-                    FileLoader.getInstance(account).setLocalPathTo(
-                            document, cover.getAbsolutePath());
-                }
-            } catch (Throwable e) {
-                FileLog.e(e);
-            }
-        }
+        // 关键：这里绝对不能设 document.localPath。
+        // PhotoViewer.onActionClick 会先看 getPathToAttach() 有没有本地文件，
+        // 存在就直接 Uri.fromFile() 播放。之前拿封面 jpg 当 localPath，
+        // onActionClick 于是去播那张图片，表现就是黑屏。
         return buildMessageObject(account, document);
     }
 

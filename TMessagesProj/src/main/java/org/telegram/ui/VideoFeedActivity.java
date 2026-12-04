@@ -42,10 +42,15 @@ public class VideoFeedActivity extends BaseFragment {
     private final String interest;
     private final int startIndex;
 
+    /** 网络未就绪时的自动重试次数与间隔。 */
+    private static final int MAX_RETRY = 3;
+    private static final long RETRY_DELAY_MS = 1500;
+
     private int seed;
     private int nextPage;
     private boolean loading;
     private boolean pvBusy;
+    private int retryCount;
 
     private final ArrayList<YunVideoApi.Item> items = new ArrayList<>();
 
@@ -86,10 +91,34 @@ public class VideoFeedActivity extends BaseFragment {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        // 从其它页面切回来时 ActionBar 的 overlay 状态可能被别的页面改过，
+        // 这里重新压一遍，避免标题又被「连接中」盖掉。
+        if (actionBar != null) {
+            actionBar.setAllowOverlayTitle(false);
+            actionBar.setTitle("视频");
+        }
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        // 离开本页时把 overlay 能力还给其它页面，
+        // 否则聊天页看不到 Telegram 自身的连接状态提示。
+        if (actionBar != null) {
+            actionBar.setAllowOverlayTitle(true);
+        }
+    }
+
+    @Override
     public View createView(Context context) {
-        actionBar.setAllowOverlayTitle(true);
+        // 必须关掉 overlay 标题：Telegram 未连接时 LaunchActivity 会用
+        // setTitleOverlayText 把「连接中」盖在 ActionBar 上，
+        // 开着 overlay 就会顶掉本页的「视频」标题。
+        // 本页不依赖 Telegram 连接，不需要这个提示。
+        actionBar.setAllowOverlayTitle(false);
         actionBar.setOccupyStatusBar(true);
-        // overlay 模式下不能用全透明背景，否则下层 Fragment 的标题会透出来
         actionBar.setBackgroundColor(0xB3000000);
         actionBar.setTitleColor(Color.WHITE);
         actionBar.setItemsColor(Color.WHITE, false);
@@ -185,6 +214,17 @@ public class VideoFeedActivity extends BaseFragment {
                 items.addAll(list);
             }
             if (items.isEmpty()) {
+                // 网络未就绪时自动重试。Telegram 刚启动、WiFi 还没连上
+                // 是最常见的情况，不该让用户手动点「换一批」。
+                if (error && retryCount < MAX_RETRY) {
+                    retryCount++;
+                    showStatus("网络未就绪，正在重试 "
+                            + retryCount + "/" + MAX_RETRY + "\n" + base);
+                    AndroidUtilities.runOnUIThread(this::loadAndOpen,
+                            RETRY_DELAY_MS);
+                    return;
+                }
+                retryCount = 0;
                 showStatus(error
                         ? "加载失败（" + (costMs / 1000f) + "s）\n"
                           + (YunVideoApi.lastError == null ? "未知原因" : YunVideoApi.lastError)
@@ -192,6 +232,7 @@ public class VideoFeedActivity extends BaseFragment {
                         : "暂无内容");
                 return;
             }
+            retryCount = 0;
             if (statusView != null) {
                 statusView.setVisibility(View.GONE);
             }

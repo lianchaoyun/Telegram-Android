@@ -20799,6 +20799,16 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 AndroidUtilities.openDocument(currentMessageObject, parentActivity, null);
                 return;
             }
+            // YUNHUB_MEDIA: 最后一刻覆盖成我们的媒体源。
+            // 前面根据本地文件或 qualities 算出来的地址对我们是无效的
+            // （尤其流式视频没有本地文件，算出来会是 null），
+            // 这里统一替换，确保用户点播放时不会把流式源顶掉。
+            final Uri yunHubUri = getYunHubMediaUri();
+            if (yunHubUri != null) {
+                uri = yunHubUri;
+                videoUrises = null;
+                isStreaming = "http".equals(yunHubUri.getScheme());
+            }
             preparePlayer(videoUrises, uri, true, false, currentMessageObject != null && currentMessageObject.isLivePhoto());
             videoSizeSet = true;
         }

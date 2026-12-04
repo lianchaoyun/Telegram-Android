@@ -16441,15 +16441,17 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
      * "用哪个地址播"，不打断也不跳过原流程。
      */
     private void maybePrepareYunHubMedia() {
-        final Uri uri = getYunHubMediaUri();
-        if (uri == null) {
+        if (getYunHubMediaUri() == null) {
             return;
         }
         if (yunHubPreparedIndex == currentIndex && videoPlayer != null) {
             return;
         }
         yunHubPreparedIndex = currentIndex;
-        preparePlayer(null, uri, true, false, editState.savedFilterState, false, 0);
+        // 走原版的点击路径，而不是自己调 preparePlayer。
+        // 这样 TextureView 创建、UI 状态、isStreaming、videoSizeSet
+        // 全都由原版逻辑处理，只保留一个 prepare 入口。
+        onActionClick(false);
     }
 
     /**
@@ -20678,6 +20680,21 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if (currentMessageObject == null && currentBotInlineResult == null && (pageBlocksAdapter == null || currentFileNames[0] == null) && sendPhotoType != SELECT_TYPE_NO_SELECT) {
             return;
         }
+        // YUNHUB_MEDIA: 我们的媒体源优先，直接播放。
+        //
+        // 放在最前面，是为了完全跳过下面「找本地文件 / 算 qualities」的
+        // 逻辑：流式视频本来没有本地文件，走那条路不但浪费时间，
+        // 还会触发 FileLoader.getFileReference 之类的网络请求。
+        // 这样整个播放器只有一个 prepare 入口，不会出现两个入口
+        // 互相打断导致的「时好时坏、转一下就黑屏」。
+        final Uri yunHubUri = getYunHubMediaUri();
+        if (yunHubUri != null) {
+            isStreaming = "http".equals(yunHubUri.getScheme());
+            preparePlayer(null, yunHubUri, true, false,
+                    currentMessageObject != null && currentMessageObject.isLivePhoto());
+            videoSizeSet = true;
+            return;
+        }
         ArrayList<VideoPlayer.Quality> videoUrises = null;
         Uri uri = null;
         File file = null;
@@ -20798,16 +20815,6 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             if (sharedMediaType == MediaDataController.MEDIA_FILE && currentMessageObject != null && !currentMessageObject.canPreviewDocument()) {
                 AndroidUtilities.openDocument(currentMessageObject, parentActivity, null);
                 return;
-            }
-            // YUNHUB_MEDIA: 最后一刻覆盖成我们的媒体源。
-            // 前面根据本地文件或 qualities 算出来的地址对我们是无效的
-            // （尤其流式视频没有本地文件，算出来会是 null），
-            // 这里统一替换，确保用户点播放时不会把流式源顶掉。
-            final Uri yunHubUri = getYunHubMediaUri();
-            if (yunHubUri != null) {
-                uri = yunHubUri;
-                videoUrises = null;
-                isStreaming = "http".equals(yunHubUri.getScheme());
             }
             preparePlayer(videoUrises, uri, true, false, currentMessageObject != null && currentMessageObject.isLivePhoto());
             videoSizeSet = true;
